@@ -30,7 +30,8 @@ spring:
 opendesk:
   brand: Riverside Water (demo)
   intent-mode: rules           # rules (fast) | hybrid (rules + an extra LLM call, slower on a laptop CPU)
-  self-check: true             # after the reply, ask the AI again if a problem was left unhandled
+  self-check: true             # after the reply, make sure every problem was handled
+  self-check-mode: code        # code (Java takes the safe action, fast) | llm (ask the AI once more first, slower)
   warm-up: true                # load the model when the app starts
   rate-limit-per-minute: 20    # chat messages per IP address per minute
   staff-api-key: ${OPENDESK_STAFF_KEY:demo-staff-key}  # needed for /api/tickets, /api/audit and MCP (header X-Staff-Key)

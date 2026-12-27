@@ -27,8 +27,9 @@ public class IntentCoverage {
         HANDLED_BY.put(IntentType.CHECK_BALANCE, Set.of("getAccountSummary"));
         HANDLED_BY.put(IntentType.PAY_BILL, Set.of("startSecurePayment", "setUpPaymentPlan"));
         HANDLED_BY.put(IntentType.PAYMENT_STATUS, Set.of("checkPaymentStatus"));
-        HANDLED_BY.put(IntentType.BILLING_DISPUTE, Set.of("checkRecentCharges", "openBillingDispute"));
-        HANDLED_BY.put(IntentType.REFUND, Set.of("checkRecentCharges", "openBillingDispute"));
+        // looking at charges is not enough: the dispute must actually be opened
+        HANDLED_BY.put(IntentType.BILLING_DISPUTE, Set.of("openBillingDispute"));
+        HANDLED_BY.put(IntentType.REFUND, Set.of("openBillingDispute"));
         HANDLED_BY.put(IntentType.REPORT_LEAK, Set.of("reportLeak"));
         HANDLED_BY.put(IntentType.PAYMENT_PLAN, Set.of("setUpPaymentPlan"));
         HANDLED_BY.put(IntentType.COMPLAINT, Set.of("openComplaint"));

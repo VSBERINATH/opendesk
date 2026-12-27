@@ -20,6 +20,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,7 +33,10 @@ import org.springframework.stereotype.Service;
  *   3. check mood and fraud     (MoodDetector, intents)
  *   4. decide human handoff     (TurnAnalyzer); fraud also blocks payments and refunds
  *   5. let the LLM act          (tools; the verified account travels in ToolContext)
- *   6. self-check               (IntentCoverage): any problem left unhandled? ask the AI once more
+ *   5a. facts first             read-only lookups (balance, charges) done by Java and given to the AI,
+ *                               so a small model does not have to call them or invent them
+ *   6. self-check               (IntentCoverage): any problem left unhandled? Java does the action itself
+ *                               (or, with self-check-mode=llm, asks the AI once more first)
  *   7. guarantee the essentials (AI disclosure, handoff reference, no card data in the reply)
  *   8. write call notes         (AuditLog)
  *
@@ -70,6 +74,7 @@ public class AgentService {
     private final String brand;
     private final String intentMode;
     private final boolean selfCheck;
+    private final String selfCheckMode;
     private final boolean warmUp;
     private final IntentCoverage coverage = new IntentCoverage();
     private final String systemPrompt;
@@ -80,6 +85,7 @@ public class AgentService {
                         @Value("${opendesk.brand}") String brand,
                         @Value("${opendesk.intent-mode:rules}") String intentMode,
                         @Value("${opendesk.self-check:true}") boolean selfCheck,
+                        @Value("${opendesk.self-check-mode:code}") String selfCheckMode,
                         @Value("${opendesk.warm-up:true}") boolean warmUp) {
         this.chat = builder.build();
         this.tools = tools;
@@ -92,6 +98,7 @@ public class AgentService {
         this.brand = brand;
         this.intentMode = intentMode;
         this.selfCheck = selfCheck;
+        this.selfCheckMode = selfCheckMode;
         this.warmUp = warmUp;
         this.systemPrompt = buildSystemPrompt(brand);
     }
@@ -151,8 +158,14 @@ public class AgentService {
             turn.ticketOpened(t.id());
         }
 
+        // 5a: facts first. Read-only lookups on a scratch turn, so they don't count as the AI's actions.
+        List<String> prefetched = new ArrayList<>();
+        String facts = prefetchFacts(a.intents(), turn, prefetched);
+
         // 5: the LLM answers and acts through tools
-        String userText = turnNotes(a, convo, firstTurn, turn.isVerified(), fraud) + "\nCustomer: " + a.safeMessage();
+        String userText = turnNotes(a, convo, firstTurn, turn.isVerified(), fraud)
+            + (facts.isEmpty() ? "" : "\n[Facts from our system] " + facts)
+            + "\nCustomer: " + a.safeMessage();
         List<Message> history = convo.historyCopy();
         String reply;
         boolean llmOk = false;
@@ -181,30 +194,21 @@ public class AgentService {
         if (turn.isVerified()) convo.verifiedAccountId = turn.accountId();
 
         // 6: self-check. Small models often answer one problem and forget the others.
-        List<String> fixed = List.of();
-        Set<IntentType> missed = coverage.missing(a.intents(), turn.toolsUsed(), turn.isVerified(),
-            convo.handoffTicket != null, turn.moneyActionsBlocked());
-        if (selfCheck && llmOk && !missed.isEmpty()) {
-            fixed = missed.stream().map(Enum::name).collect(Collectors.toList());
-            try {
-                List<Message> soFar = new ArrayList<>(history);
-                soFar.add(new UserMessage(userText));
-                soFar.add(new AssistantMessage(reply == null ? "" : reply));
-                String extra = chat.prompt()
-                    .system(systemPrompt)
-                    .messages(soFar)
-                    .user("[Internal check, not from the customer] Your last reply did not deal with: " + fixed
-                        + ". Use the right tool for each one now, then write ONLY the extra sentences for the customer. "
-                        + "Do not repeat what you already said and do not greet again.")
-                    .tools(tools)
-                    .toolContext(Map.of(SupportTools.TURN_KEY, turn))
-                    .call()
-                    .content();
-                if (extra != null && !extra.isBlank()) reply = (reply == null ? "" : reply.strip()) + "\n\n" + extra.strip();
-            } catch (Exception e) {
-                log.warn("Self-check call failed: {}", e.getMessage());
+        List<String> fixed = new ArrayList<>();
+        if (selfCheck && llmOk) {
+            Set<IntentType> missed = missing(a, convo, turn, prefetched);
+            if (!missed.isEmpty() && "llm".equalsIgnoreCase(selfCheckMode)) {
+                reply = askAgainFor(missed, history, userText, reply, turn);
+                missed = missing(a, convo, turn, prefetched);
             }
-            log.info("Self-check fixed missed intents {}", fixed);
+            for (IntentType i : missed) {
+                String extra = doItInCode(i, a.safeMessage(), turn);
+                if (extra != null) {
+                    reply = (reply == null ? "" : reply.strip()) + "\n\n" + extra;
+                    fixed.add(i.name());
+                }
+            }
+            if (!fixed.isEmpty()) log.info("Self-check: handled in code {}", fixed);
         }
 
         // 7: guarantees that do not depend on the model behaving
@@ -223,6 +227,114 @@ public class AgentService {
             System.currentTimeMillis() - start);
     }
 
+    private Set<IntentType> missing(TurnAnalyzer.Analysis a, ConversationStore.Conversation convo,
+                                    TurnState turn, List<String> prefetched) {
+        List<String> used = new ArrayList<>(turn.toolsUsed());
+        used.addAll(prefetched);
+        return coverage.missing(a.intents(), used, turn.isVerified(), convo.handoffTicket != null, turn.moneyActionsBlocked());
+    }
+
+    /** Read-only facts for the problems in this message, looked up by Java before the AI speaks. */
+    private String prefetchFacts(Set<IntentType> intents, TurnState turn, List<String> prefetched) {
+        if (!turn.isVerified()) return "";
+        TurnState scratch = new TurnState(turn.sessionId(), turn.accountId());
+        ToolContext ctx = new ToolContext(Map.of(SupportTools.TURN_KEY, scratch));
+        List<String> facts = new ArrayList<>();
+        if (intents.contains(IntentType.CHECK_BALANCE) || intents.contains(IntentType.PAY_BILL)
+            || intents.contains(IntentType.PAYMENT_PLAN)) {
+            facts.add(tools.getAccountSummary(ctx));
+            prefetched.add("getAccountSummary");
+        }
+        if (intents.contains(IntentType.BILLING_DISPUTE) || intents.contains(IntentType.REFUND)) {
+            facts.add(tools.checkRecentCharges(ctx));
+            prefetched.add("checkRecentCharges");
+        }
+        if (intents.contains(IntentType.PAYMENT_STATUS)) {
+            facts.add(tools.checkPaymentStatus(ctx));
+            prefetched.add("checkPaymentStatus");
+        }
+        return String.join(" ", facts);
+    }
+
+    /**
+     * The guarantee: if the AI forgot a problem, Java takes the safe action itself and adds
+     * one plain sentence. Every action still goes through the same tools and PolicyGuard.
+     */
+    private String doItInCode(IntentType intent, String customerText, TurnState turn) {
+        ToolContext ctx = new ToolContext(Map.of(SupportTools.TURN_KEY, turn));
+        switch (intent) {
+            case PAY_BILL -> {
+                String r = tools.startSecurePayment(0, false, ctx);
+                if (turn.paymentSessionId() != null) {
+                    return "I've set up a secure payment of £" + turn.paymentAmount()
+                        + ". Please enter your card details on the secure payment page. Never share card numbers here.";
+                }
+                if (r.startsWith("NOT started")) {
+                    return "I haven't started a new payment because our records show a payment was already made today. "
+                        + "Please check before paying again, so you aren't charged twice.";
+                }
+                return null;
+            }
+            case BILLING_DISPUTE, REFUND -> {
+                String r = tools.openBillingDispute(customerText, ctx);
+                String ref = lastTicket(turn);
+                if (r.contains("refunded to the original payment method")) {
+                    return "About the double charge: I found it in our records and refunded it to your original payment method. "
+                        + "It should arrive in 3 to 5 working days (reference " + ref + ").";
+                }
+                if (r.contains("already refunded")) return "About the double charge: that charge has already been refunded (reference " + ref + ").";
+                if (r.contains("Approval request")) {
+                    return "About the billing problem: I've confirmed the duplicate charge and sent the refund to a team member for approval (reference " + ref + ").";
+                }
+                return "About the billing problem: I've opened a dispute (reference " + ref + "). Our billing team will review it within 5 working days.";
+            }
+            case COMPLAINT -> {
+                tools.openComplaint(customerText, ctx);
+                return "I've logged your complaint (reference " + lastTicket(turn) + "). You'll get a written reply within 10 working days.";
+            }
+            case SPEAK_TO_HUMAN -> {
+                tools.requestHuman("Customer asked for a person", ctx);
+                return "I've asked a team member to contact you today (reference " + lastTicket(turn) + ").";
+            }
+            case REPORT_LEAK -> {
+                return "About the leak: can you tell me where it is (a street name or near your house) and whether you have any water at all?";
+            }
+            case CHECK_BALANCE, PAYMENT_STATUS, PAYMENT_PLAN -> {
+                return null; // facts were already given to the AI; a plan needs the customer's choice of months
+            }
+            default -> {
+                return null;
+            }
+        }
+    }
+
+    private static String lastTicket(TurnState turn) {
+        List<String> ids = turn.ticketIds();
+        return ids.isEmpty() ? "pending" : ids.get(ids.size() - 1);
+    }
+
+    /** Optional: give the AI one more chance before Java steps in (slower; self-check-mode=llm). */
+    private String askAgainFor(Set<IntentType> missed, List<Message> history, String userText, String reply, TurnState turn) {
+        try {
+            List<Message> soFar = new ArrayList<>(history);
+            soFar.add(new UserMessage(userText));
+            soFar.add(new AssistantMessage(reply == null ? "" : reply));
+            String extra = chat.prompt()
+                .system(systemPrompt)
+                .messages(soFar)
+                .user("[Internal check, not from the customer] Your last reply did not deal with: " + missed
+                    + ". Use the right tool for each one now, then write ONLY the extra sentences for the customer.")
+                .tools(tools)
+                .toolContext(Map.of(SupportTools.TURN_KEY, turn))
+                .call()
+                .content();
+            return extra == null || extra.isBlank() ? reply : (reply == null ? "" : reply.strip()) + "\n\n" + extra.strip();
+        } catch (Exception e) {
+            log.warn("Self-check call failed: {}", e.getMessage());
+            return reply;
+        }
+    }
+
     /** Never changes between turns, so Ollama can cache it. Per-turn facts go in turnNotes(). */
     static String buildSystemPrompt(String brand) {
         return String.join("\n",
@@ -232,7 +344,7 @@ public class AgentService {
             "Deal with EVERY problem listed in the turn notes, one short line each.",
             "If the customer is not verified: a name is not enough. Before sharing ANY account details, payments or refunds, "
                 + "ask for their account number AND postcode, then call verifyCaller. Leak reports do not need verification.",
-            "Use the tools to check facts and take actions. Never invent balances, ticket numbers, transaction numbers or dates.",
+            "Use the [Facts from our system] and the tools. Never invent balances, charges, ticket numbers, transaction numbers or dates.",
             "Payments: call startSecurePayment. NEVER ask the customer to say or type card numbers in the chat.",
             "If a payment tool says the account already paid today, tell the customer the amount, time and transaction number before doing anything else.",
             "If they say they paid but it isn't showing, call checkPaymentStatus first.",
@@ -266,7 +378,7 @@ public class AgentService {
 
     private String enforce(String reply, boolean firstTurn, String handoffTicket) {
         String out = redactor.redact(reply).text()
-            .replaceAll("(?m)^\\[(Turn notes|Internal check)[^\n]*$", "")   // never show our internal notes
+            .replaceAll("(?m)^\\[(Turn notes|Internal check|Facts from our system)[^\n]*$", "")   // never show our internal notes
             .replaceAll("(?m)^Customer:\\s*", "");
         if (firstTurn && !out.matches("(?is).*\\b(AI|artificial intelligence|virtual assistant)\\b.*")) {
             out = "Hi, I'm " + brand + "'s AI assistant. " + out;
