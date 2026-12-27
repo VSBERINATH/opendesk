@@ -1,5 +1,7 @@
 # OpenDesk Voice
 
+[![build-and-test](https://github.com/VSBERINATH/opendesk/actions/workflows/ci.yml/badge.svg)](https://github.com/VSBERINATH/opendesk/actions/workflows/ci.yml)
+
 **An open-source AI customer support agent for chat and phone calls. It runs on a local LLM, splits mixed requests, hands upset customers to a human early, never touches card data, and its reliability is measured with pass^k.**
 
 Built with Java 17+, Spring Boot, Spring AI, Ollama and MCP.
