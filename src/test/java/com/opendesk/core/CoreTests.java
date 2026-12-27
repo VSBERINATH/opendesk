@@ -114,8 +114,90 @@ class CoreTests {
     void paymentCompletesWithoutAnyCardData() {
         AccountStore store = new AccountStore();
         PaymentService payments = new PaymentService(store);
-        PaymentService.PaymentSession s = payments.start("1001", new BigDecimal("42.50"));
-        assertEquals(PaymentService.Status.PAID, payments.complete(s.id(), true).orElseThrow().status());
+        PaymentService.PaymentSession s = payments.start("1001", new BigDecimal("42.50"), false).session();
+        PaymentService.PaymentSession done = payments.complete(s.id(), true).orElseThrow();
+        assertEquals(PaymentService.Status.PAID, done.status());
+        assertTrue(done.transactionRef().startsWith("TXN-"));
         assertEquals(0, store.find("1001").orElseThrow().balance().signum());
+    }
+
+    @Test
+    void secondPaymentRequestReusesThePendingOne() {
+        PaymentService payments = new PaymentService(new AccountStore());
+        PaymentService.StartResult first = payments.start("1003", new BigDecimal("50.00"), false);
+        PaymentService.StartResult second = payments.start("1003", new BigDecimal("50.00"), false);
+        assertEquals(PaymentService.StartOutcome.STARTED, first.outcome());
+        assertEquals(PaymentService.StartOutcome.REUSED_PENDING, second.outcome());
+        assertEquals(first.session().id(), second.session().id());
+    }
+
+    @Test
+    void payingAgainTheSameDayNeedsConfirmation() {
+        PaymentService payments = new PaymentService(new AccountStore());
+        PaymentService.PaymentSession s = payments.start("1003", new BigDecimal("50.00"), false).session();
+        payments.complete(s.id(), true);
+        assertEquals(PaymentService.StartOutcome.POSSIBLE_DUPLICATE,
+            payments.start("1003", new BigDecimal("50.00"), false).outcome());
+        assertEquals(PaymentService.StartOutcome.STARTED,
+            payments.start("1003", new BigDecimal("50.00"), true).outcome());
+    }
+
+    @Test
+    void repeatedProviderCallbackNeverChargesTwice() {
+        AccountStore store = new AccountStore();
+        PaymentService payments = new PaymentService(store);
+        PaymentService.PaymentSession s = payments.start("1003", new BigDecimal("100.00"), false).session();
+        payments.complete(s.id(), true);
+        payments.complete(s.id(), true);
+        assertEquals(new BigDecimal("210.00"), store.find("1003").orElseThrow().balance());
+    }
+
+    @Test
+    void verificationNeedsAccountAndPostcode() {
+        CustomerVerifier v = new CustomerVerifier(new AccountStore());
+        assertEquals(CustomerVerifier.Result.VERIFIED, v.verify("s1", "1001", "tq1 1aa"));
+        assertEquals(CustomerVerifier.Result.WRONG_DETAILS, v.verify("s2", "1001", "TQ2 2BB"));
+    }
+
+    @Test
+    void threeWrongAttemptsLockTheConversation() {
+        CustomerVerifier v = new CustomerVerifier(new AccountStore());
+        v.verify("s3", "1002", "X");
+        v.verify("s3", "1002", "Y");
+        assertEquals(CustomerVerifier.Result.LOCKED, v.verify("s3", "1002", "Z"));
+        assertEquals(CustomerVerifier.Result.LOCKED, v.verify("s3", "1002", "TQ2 2BB"));
+    }
+
+    @Test
+    void fraudIsDetectedAndHandedToAHuman() {
+        TurnAnalyzer.Analysis a = analyzer.analyze("I didn't make this payment, it's fraud", Set.of(), 0);
+        assertTrue(a.intents().contains(IntentType.FRAUD));
+        assertTrue(a.handoff());
+    }
+
+    @Test
+    void paymentNotShowingIsUnderstood() {
+        assertTrue(splitter.split("I paid already but it's not showing").contains(IntentType.PAYMENT_STATUS));
+    }
+
+    @Test
+    void twilioSignatureDetectsTampering() {
+        java.util.Map<String, String> params = new java.util.HashMap<>();
+        params.put("CallSid", "CA123");
+        params.put("Result", "success");
+        String sig = TwilioSignature.sign("secret", "https://example.com/voice/paid?session=PAY-1", params);
+        assertTrue(TwilioSignature.isValid("secret", "https://example.com/voice/paid?session=PAY-1", params, sig));
+        params.put("Result", "failed");
+        assertFalse(TwilioSignature.isValid("secret", "https://example.com/voice/paid?session=PAY-1", params, sig));
+        assertFalse(TwilioSignature.isValid("", "https://example.com", params, sig));
+    }
+
+    @Test
+    void auditNotesAreStoredPerConversation() {
+        AuditLog log = new AuditLog(null);
+        log.record(new AuditLog.Entry(java.time.Instant.now(), "s1", "voice", "1001", "hi", "hello", List.of("OTHER"),
+            "calm", false, List.of(), List.of(), null));
+        assertEquals(1, log.forSession("s1").size());
+        assertEquals(0, log.forSession("s2").size());
     }
 }

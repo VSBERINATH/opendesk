@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Complaints, leak reports and human handoffs, with an audit trail. */
 public class TicketStore {
 
-    public enum Kind { COMPLAINT, BILLING_DISPUTE, LEAK, PAYMENT_PLAN, HUMAN_HANDOFF, REFUND_APPROVAL }
+    public enum Kind { COMPLAINT, BILLING_DISPUTE, LEAK, PAYMENT_PLAN, HUMAN_HANDOFF, REFUND_APPROVAL, FRAUD }
 
     public record Ticket(String id, Kind kind, String accountId, String summary, Instant createdAt) {}
 
@@ -24,6 +24,7 @@ public class TicketStore {
             case PAYMENT_PLAN -> "PLN";
             case HUMAN_HANDOFF -> "HUM";
             case REFUND_APPROVAL -> "REF";
+            case FRAUD -> "FRD";
         };
         Ticket t = new Ticket(prefix + "-" + counter.incrementAndGet(), kind, accountId, summary, Instant.now());
         tickets.add(t);

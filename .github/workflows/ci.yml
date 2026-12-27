@@ -1,0 +1,20 @@
+# Runs on GitHub's servers every time code is pushed.
+# It builds the project and runs all unit tests, so anyone can see the tests pass.
+name: build-and-test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4          # get the code
+      - uses: actions/setup-java@v4        # install Java 17
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven                     # reuse downloaded libraries next time
+      - name: Build and run unit tests
+        run: mvn -B test                   # -B = no interactive output

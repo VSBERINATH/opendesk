@@ -6,23 +6,49 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * What happened during one customer turn: which tools ran, which tickets opened,
- * whether a payment started. Tools write here; the API returns it; the evals read it.
+ * What happened during one customer turn: who is verified, which tools ran, which tickets
+ * opened, whether a payment started. Tools read and write it; the API returns it; evals score it.
  */
 public class TurnState {
 
-    private final String accountId;
+    private final String sessionId;
+    private volatile String accountId;          // null until the customer is verified
+    private volatile boolean moneyActionsBlocked;
     private final List<String> toolsUsed = Collections.synchronizedList(new ArrayList<>());
     private final List<String> ticketIds = Collections.synchronizedList(new ArrayList<>());
     private volatile String paymentSessionId;
     private volatile BigDecimal paymentAmount;
 
-    public TurnState(String accountId) {
+    public TurnState(String sessionId, String verifiedAccountId) {
+        this.sessionId = sessionId;
+        this.accountId = verifiedAccountId;
+    }
+
+    public String sessionId() {
+        return sessionId;
+    }
+
+    /** The verified customer's account, or null if they have not proved who they are. */
+    public String accountId() {
+        return accountId;
+    }
+
+    public boolean isVerified() {
+        return accountId != null;
+    }
+
+    /** Called only by the verification tool after account number + postcode matched. */
+    public void markVerified(String accountId) {
         this.accountId = accountId;
     }
 
-    public String accountId() {
-        return accountId;
+    /** Set when fraud is suspected: no payments or refunds until a human has looked. */
+    public void blockMoneyActions() {
+        this.moneyActionsBlocked = true;
+    }
+
+    public boolean moneyActionsBlocked() {
+        return moneyActionsBlocked;
     }
 
     public void toolUsed(String name) {

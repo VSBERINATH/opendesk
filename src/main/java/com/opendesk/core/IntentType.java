@@ -4,8 +4,10 @@ package com.opendesk.core;
 public enum IntentType {
     CHECK_BALANCE,
     PAY_BILL,
+    PAYMENT_STATUS,
     BILLING_DISPUTE,
     REFUND,
+    FRAUD,
     REPORT_LEAK,
     PAYMENT_PLAN,
     COMPLAINT,

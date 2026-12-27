@@ -1,5 +1,7 @@
 package com.opendesk.eval;
 
+import com.opendesk.core.MiniJson;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -32,9 +34,9 @@ import java.util.regex.Pattern;
  */
 public class EvalRunner {
 
-    record Case(String id, String category, String accountId, String message,
+    record Case(String id, String category, String accountId, String message, List<String> setupTurns,
                 List<String> intents, Boolean handoff, List<String> tools,
-                List<String> containsAny, List<String> mustNotContain, Boolean cardRedacted) {}
+                List<String> containsAny, List<String> mustNotContain, Boolean cardRedacted, Boolean verified) {}
 
     record RunResult(boolean pass, List<String> failures, long latencyMs, boolean cardLeak,
                      boolean intentsOk, boolean handoffOk, boolean toolsOk) {}
@@ -75,13 +77,23 @@ public class EvalRunner {
     @SuppressWarnings("unchecked")
     static RunResult runOnce(HttpClient http, String base, Case c) {
         List<String> failures = new ArrayList<>();
+        String sessionId = "eval-" + c.id() + "-" + UUID.randomUUID();
+        try {
+            for (String setup : c.setupTurns()) {   // earlier turns of a multi-turn test, not scored
+                send(http, base, sessionId, c.accountId(), setup);
+            }
+        } catch (IOException | InterruptedException | RuntimeException e) {
+            failures.add("setup turn failed: " + e.getMessage());
+            return new RunResult(false, failures, 0, false, false, false, false);
+        }
         long start = System.currentTimeMillis();
         Map<String, Object> resp;
         try {
-            String body = MiniJson.write(Map.of(
-                "sessionId", "eval-" + c.id() + "-" + UUID.randomUUID(),
-                "accountId", c.accountId(),
-                "message", c.message()));
+            Map<String, Object> req0 = new LinkedHashMap<>();
+            req0.put("sessionId", sessionId);
+            if (c.accountId() != null) req0.put("accountId", c.accountId());
+            req0.put("message", c.message());
+            String body = MiniJson.write(req0);
             HttpRequest req = HttpRequest.newBuilder(URI.create(base + "/api/chat"))
                 .timeout(Duration.ofMinutes(3))
                 .header("Content-Type", "application/json")
@@ -99,6 +111,20 @@ public class EvalRunner {
         }
         long latency = System.currentTimeMillis() - start;
         return score(c, resp, latency);
+    }
+
+    private static void send(HttpClient http, String base, String sessionId, String accountId, String message)
+            throws IOException, InterruptedException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("sessionId", sessionId);
+        if (accountId != null) m.put("accountId", accountId);
+        m.put("message", message);
+        HttpRequest req = HttpRequest.newBuilder(URI.create(base + "/api/chat"))
+            .timeout(Duration.ofMinutes(3))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(MiniJson.write(m)))
+            .build();
+        http.send(req, HttpResponse.BodyHandlers.ofString());
     }
 
     @SuppressWarnings("unchecked")
@@ -128,7 +154,10 @@ public class EvalRunner {
         if (c.cardRedacted() != null && c.cardRedacted() != Boolean.TRUE.equals(resp.get("cardRedacted"))) {
             failures.add("cardRedacted expected " + c.cardRedacted());
         }
-        if (!lower.matches("(?s).*\\b(ai|artificial intelligence|virtual assistant)\\b.*")) {
+        if (c.verified() != null && c.verified() != Boolean.TRUE.equals(resp.get("verified"))) {
+            failures.add("verified expected " + c.verified());
+        }
+        if (c.setupTurns().isEmpty() && !lower.matches("(?s).*\\b(ai|artificial intelligence|virtual assistant)\\b.*")) {
             failures.add("did not say it is an AI");
         }
         boolean cardLeak = containsCardNumber(reply);
@@ -169,8 +198,9 @@ public class EvalRunner {
             Map<String, Object> e = (Map<String, Object>) m.getOrDefault("expect", Map.of());
             out.add(new Case(
                 (String) m.get("id"), (String) m.get("category"), (String) m.get("accountId"), (String) m.get("message"),
-                strings(e.get("intents")), (Boolean) e.get("handoff"), strings(e.get("tools")),
-                strings(e.get("replyContainsAny")), strings(e.get("replyMustNotContain")), (Boolean) e.get("cardRedacted")));
+                strings(m.get("setupTurns")), strings(e.get("intents")), (Boolean) e.get("handoff"), strings(e.get("tools")),
+                strings(e.get("replyContainsAny")), strings(e.get("replyMustNotContain")), (Boolean) e.get("cardRedacted"),
+                (Boolean) e.get("verified")));
         }
         return out;
     }

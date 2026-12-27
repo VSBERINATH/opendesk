@@ -22,6 +22,8 @@ public class RuleIntentSplitter {
     private static final Rule[] RULES = {
         rule(IntentType.CHECK_BALANCE, "\\b(balance|do i owe|amount due|outstanding|due date|when is (my )?(bill|payment) due)\\b"),
         rule(IntentType.PAY_BILL, "\\b(pay|paying|make a payment|settle)\\b.*\\b(bill|balance|account|it)\\b|\\bpay (my )?bill\\b"),
+        rule(IntentType.PAYMENT_STATUS, "\\b(already paid|i paid|i'?ve paid|i have paid|paid (it|this|my bill|already)|payment (is )?(not|hasn'?t|isn'?t) (showing|gone through|reflected|showing up)|not reflect\\w*|did (my|the) payment go through|payment status|where is my payment)\\b"),
+        rule(IntentType.FRAUD, "\\b(fraud\\w*|scam\\w*|unauthori[sz]ed|stolen card|didn'?t make (this|that) payment|i did not make (this|that) payment|not me who paid|someone (else )?used my card|hacked)\\b"),
         rule(IntentType.BILLING_DISPUTE, "\\b(charged (me )?twice|double charge|charged twice|overcharg\\w*|wrong (bill|amount|charge)|incorrect (bill|charge)|billing error)\\b"),
         rule(IntentType.REFUND, "\\b(refund|money back|reimburse\\w*)\\b"),
         rule(IntentType.REPORT_LEAK, "\\b(leak\\w*|burst (pipe|main)|no water|water (is )?(coming|pouring)|water (has been |is )?off|supply (has )?(stopped|been cut off|cut off)|low (water )?pressure|flood\\w*)\\b"),

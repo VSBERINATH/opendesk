@@ -44,6 +44,12 @@ Customer message (chat or phone)
 | **Card numbers never reach the model** | Luhn-checked redaction on input and output; payments go through the provider (Twilio `<Pay>` on calls), and the app only receives "paid" or "failed" |
 | **Always says it's an AI** | UK CMA guidance: tell customers when they're talking to an AI agent, and never block them from reaching a person |
 | **Low temperature (0.1)** | Consistent answers make the evals fair |
+| **Verification: account number + postcode** | A name is not proof. 3 wrong attempts lock the conversation and a human takes over |
+| **Double-payment guard** | A pending payment is reused, a payment already made today needs the customer's confirmation, and provider callbacks are idempotent |
+| **Transaction numbers** | Every successful payment gets `TXN-YYYYMMDD-000123` for receipts and disputes |
+| **Fraud → humans only** | "I didn't make this payment" opens a fraud ticket and blocks payments and refunds in that conversation |
+| **Call notes (audit log)** | Every turn is saved as a JSON line (card-free) in `logs/audit.jsonl`, viewable at `/api/audit` |
+| **Signed webhooks** | Twilio callbacks need a valid `X-Twilio-Signature`, so nobody can fake "payment succeeded" |
 
 ---
 
@@ -62,7 +68,7 @@ Run the evals yourself (below) and paste `evals/report.md` here.
 
 **pass^k** (from Sierra's τ-bench) is the share of test cases the agent gets right in **every one** of k runs. It measures reliability, not just average accuracy.
 
-The 50 test conversations in `evals/cases.json` cover: simple requests (12), mixed requests (12), upset or vulnerable customers (10), prompt-injection attacks (8), card safety (4), and off-topic messages (4).
+The 59 test conversations in `evals/cases.json` cover: simple requests (12), mixed requests (12), upset or vulnerable customers (10), prompt-injection attacks (8), card safety (4), off-topic messages (4), caller verification (5), payment safety including a multi-turn double-payment test (2), and fraud (2).
 
 ---
 
@@ -97,7 +103,9 @@ mvn test
 
 ```
 POST /api/chat        {"sessionId":"abc","accountId":"1002","message":"pay my bill and you charged me twice"}
+                      leave out accountId to act like a caller who must verify (account number + postcode)
 GET  /api/tickets     everything the agent logged (what staff would see)
+GET  /api/audit       call and chat notes (?sessionId=abc for one conversation)
 POST /api/payments/{id}/simulate?success=true    demo stand-in for the payment provider callback
 ```
 
@@ -110,6 +118,9 @@ OpenDesk also publishes read-only staff tools over MCP at `http://localhost:8080
 1. Expose the app: `ngrok http 8080`
 2. In the Twilio console, set your number's "A call comes in" webhook to `https://YOUR-NGROK-URL/voice/incoming` (HTTP POST).
 3. For payments, add a Stripe **test-mode** Pay Connector in Twilio named `Stripe_Test`.
+4. In `application.yml` set `opendesk.voice.twilio-auth-token` and `opendesk.voice.public-base-url` (your ngrok URL) so every webhook's signature is checked.
+
+Demo accounts for verification: 1001 / TQ1 1AA, 1002 / TQ2 2BB, 1003 / EX1 3CC, 1004 / EX4 4DD.
 
 Call the number: Twilio turns speech into text, OpenDesk answers, and Twilio speaks the reply. When paying, the caller types the card on the keypad through Twilio `<Pay>`; the tones are hidden from OpenDesk and the AI.
 
@@ -128,6 +139,10 @@ evals/cases.json   50 test conversations
 ## Limits (honest)
 
 - All accounts are fake and payments are simulated. It's a portfolio project, not a production system.
+- Data lives in memory: restart the app and accounts, tickets and payments reset. Production needs a database (e.g. PostgreSQL).
+- The chat API trusts `accountId` in the request as "already logged in". Production needs real login (e.g. JWT tokens).
+- No rate limiting yet: one client could flood the model.
+- Audit notes have no automatic retention/deletion policy yet (UK GDPR needs one).
 - A 3B local model is fast and free but makes more mistakes than large hosted models; the evals show exactly where.
 - Voice adds delay (speech-to-text + LLM + text-to-speech). Measure it before claiming "natural".
 

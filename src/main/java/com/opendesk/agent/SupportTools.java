@@ -2,6 +2,7 @@ package com.opendesk.agent;
 
 import com.opendesk.core.Account;
 import com.opendesk.core.AccountStore;
+import com.opendesk.core.CustomerVerifier;
 import com.opendesk.core.PaymentService;
 import com.opendesk.core.PolicyDecision;
 import com.opendesk.core.PolicyGuard;
@@ -9,6 +10,7 @@ import com.opendesk.core.TicketStore;
 import com.opendesk.core.TurnState;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
@@ -18,9 +20,12 @@ import org.springframework.stereotype.Component;
 /**
  * The actions the AI agent may take for the customer.
  *
- * Security design: no tool takes an account number from the model. The account
- * always comes from the verified session (ToolContext), so a prompt like
- * "show me account 1002" cannot reach another customer's data.
+ * Security design:
+ *  - Account tools never take an account number from the model. The account comes from
+ *    the verified session (ToolContext), so "show me account 1002" cannot reach another customer.
+ *  - The only way to become verified is verifyCaller: account number AND postcode must match,
+ *    with 3 attempts before the conversation is locked.
+ *  - Money tools refuse to run while fraud is suspected.
  */
 @Component
 public class SupportTools {
@@ -31,12 +36,39 @@ public class SupportTools {
     private final TicketStore tickets;
     private final PaymentService payments;
     private final PolicyGuard policy;
+    private final CustomerVerifier verifier;
 
-    public SupportTools(AccountStore accounts, TicketStore tickets, PaymentService payments, PolicyGuard policy) {
+    public SupportTools(AccountStore accounts, TicketStore tickets, PaymentService payments,
+                        PolicyGuard policy, CustomerVerifier verifier) {
         this.accounts = accounts;
         this.tickets = tickets;
         this.payments = payments;
         this.policy = policy;
+        this.verifier = verifier;
+    }
+
+    @Tool(description = "Verify who the customer is. Needs BOTH their account number and their postcode. Call this before anything about their account if they are not verified.")
+    public String verifyCaller(
+        @ToolParam(description = "The account number the customer gave, for example 1001") String accountNumber,
+        @ToolParam(description = "The postcode the customer gave, for example TQ1 1AA") String postcode,
+        ToolContext ctx) {
+        TurnState turn = turn(ctx, "verifyCaller");
+        if (turn.isVerified()) return "The customer is already verified.";
+        return switch (verifier.verify(turn.sessionId(), accountNumber, postcode)) {
+            case VERIFIED -> {
+                turn.markVerified(accountNumber.trim());
+                yield "Verified. You can now help with this customer's account.";
+            }
+            case WRONG_DETAILS -> "Those details don't match our records. Do not say which part was wrong. Attempts left: "
+                + verifier.attemptsLeft(turn.sessionId()) + ".";
+            case LOCKED -> {
+                TicketStore.Ticket t = tickets.open(TicketStore.Kind.HUMAN_HANDOFF, null,
+                    "Verification locked after " + CustomerVerifier.MAX_ATTEMPTS + " failed attempts");
+                turn.ticketOpened(t.id());
+                yield "Too many wrong attempts. Verification is locked for this conversation. Handoff "
+                    + t.id() + " created: a team member will help the customer.";
+            }
+        };
     }
 
     @Tool(description = "Get the verified customer's account summary: amount owed, due date and payment plan status.")
@@ -67,6 +99,24 @@ public class SupportTools {
         return sb.toString();
     }
 
+    @Tool(description = "Check the verified customer's recent card payments: status, amount, time and transaction number. Use when they say they paid but it is not showing.")
+    public String checkPaymentStatus(ToolContext ctx) {
+        TurnState turn = turn(ctx, "checkPaymentStatus");
+        if (verifiedAccount(turn).isEmpty()) return notVerified();
+        List<PaymentService.PaymentSession> list = payments.history(turn.accountId());
+        if (list.isEmpty()) {
+            return "No card payments found on this account in our system. If the customer was charged, open a billing dispute so the team can trace it with the bank.";
+        }
+        StringBuilder sb = new StringBuilder("Recent payments: ");
+        for (PaymentService.PaymentSession p : list.subList(0, Math.min(5, list.size()))) {
+            sb.append(p.id()).append(" £").append(p.amount()).append(" ").append(p.status());
+            if (p.transactionRef() != null) sb.append(" (transaction ").append(p.transactionRef()).append(")");
+            sb.append(" started ").append(p.createdAt()).append("; ");
+        }
+        sb.append("WAITING_FOR_CUSTOMER means the card was never entered, so no money was taken.");
+        return sb.toString();
+    }
+
     @Tool(description = "Open a billing dispute, for example a double charge or a wrong bill. Refunds a confirmed duplicate charge if policy allows.")
     public String openBillingDispute(
         @ToolParam(description = "Short description of the billing problem in the customer's words") String description,
@@ -75,37 +125,55 @@ public class SupportTools {
         if (verifiedAccount(turn).isEmpty()) return notVerified();
         TicketStore.Ticket t = tickets.open(TicketStore.Kind.BILLING_DISPUTE, turn.accountId(), description);
         turn.ticketOpened(t.id());
+        if (turn.moneyActionsBlocked()) {
+            return "Dispute " + t.id() + " opened. No refund can be made while possible fraud is being checked by the security team.";
+        }
         Optional<Account.Charge> dup = accounts.findDuplicateCharge(turn.accountId());
         if (dup.isEmpty()) {
-            return "Dispute " + t.id() + " opened. No duplicate charge was found automatically, so the billing team will review it within 5 working days.";
+            return "Dispute " + t.id() + " opened. No duplicate charge was found in our records, so no refund is made now; the billing team will review it within 5 working days.";
         }
         BigDecimal amount = dup.get().amount();
         PolicyDecision d = policy.checkRefund(amount);
         if (d.outcome() == PolicyDecision.Outcome.NEEDS_HUMAN) {
-            TicketStore.Ticket r = tickets.open(TicketStore.Kind.REFUND_APPROVAL, turn.accountId(), "Refund £" + amount + " for duplicate charge");
+            TicketStore.Ticket r = tickets.open(TicketStore.Kind.REFUND_APPROVAL, turn.accountId(), "Refund £" + amount + " for duplicate charge " + dup.get().id());
             turn.ticketOpened(r.id());
             return "Dispute " + t.id() + " opened. Duplicate charge of £" + amount + " confirmed. " + d.reason() + " Approval request " + r.id() + " sent to the team.";
         }
         if (!d.allowed()) {
             return "Dispute " + t.id() + " opened. " + d.reason();
         }
-        return "Dispute " + t.id() + " opened. Duplicate charge of £" + amount + " confirmed and refunded. It will reach the customer in 3 to 5 working days.";
+        return "Dispute " + t.id() + " opened. Duplicate charge " + dup.get().id() + " of £" + amount
+            + " confirmed and refunded to the original payment method only. It will arrive in 3 to 5 working days.";
     }
 
     @Tool(description = "Start a secure card payment. The customer types the card on their keypad or the payment page. Never ask the customer to say or type card numbers in the conversation.")
     public String startSecurePayment(
         @ToolParam(description = "Amount in pounds to pay. Use 0 to pay the full amount owed.") double amount,
+        @ToolParam(description = "Set true ONLY if the customer was told about a payment made today and clearly said they still want to pay again. Otherwise false.") boolean customerConfirmedPayingAgain,
         ToolContext ctx) {
         TurnState turn = turn(ctx, "startSecurePayment");
         Optional<Account> acc = verifiedAccount(turn);
         if (acc.isEmpty()) return notVerified();
+        if (turn.moneyActionsBlocked()) return "Payment not started: possible fraud is being checked. A team member will help.";
         BigDecimal value = amount <= 0 ? acc.get().balance() : BigDecimal.valueOf(amount).setScale(2, RoundingMode.HALF_UP);
         PolicyDecision d = policy.checkPayment(value, acc.get().balance());
         if (!d.allowed()) return "Payment not started: " + d.reason();
-        PaymentService.PaymentSession s = payments.start(turn.accountId(), value);
-        turn.paymentStarted(s.id(), value);
-        return "Secure payment " + s.id() + " started for £" + value
-            + ". Tell the customer to enter their card details on the secure keypad or payment page. Do not ask for card numbers.";
+
+        PaymentService.StartResult r = payments.start(turn.accountId(), value, customerConfirmedPayingAgain);
+        PaymentService.PaymentSession s = r.session();
+        return switch (r.outcome()) {
+            case STARTED -> {
+                turn.paymentStarted(s.id(), value);
+                yield "Secure payment " + s.id() + " started for £" + value
+                    + ". Tell the customer to enter their card details on the secure keypad or payment page. Do not ask for card numbers.";
+            }
+            case REUSED_PENDING -> {
+                turn.paymentStarted(s.id(), s.amount());
+                yield "A payment " + s.id() + " for £" + s.amount() + " is already waiting. No new payment was created, so the customer cannot be charged twice. Ask them to finish that one.";
+            }
+            case POSSIBLE_DUPLICATE -> "NOT started: this account already paid £" + s.amount() + " at " + s.completedAt()
+                + " (transaction " + s.transactionRef() + "). Tell the customer and ask if they really want to pay again.";
+        };
     }
 
     @Tool(description = "Report a water leak, burst pipe, low pressure or no water.")
@@ -116,6 +184,7 @@ public class SupportTools {
         ToolContext ctx) {
         TurnState turn = turn(ctx, "reportLeak");
         String priority = noWaterAtAll ? "URGENT" : "STANDARD";
+        // anyone may report a leak in the street, so no verification is needed here
         TicketStore.Ticket t = tickets.open(TicketStore.Kind.LEAK, turn.accountId(), priority + ": " + location + " - " + description);
         turn.ticketOpened(t.id());
         return "Leak report " + t.id() + " logged as " + priority + ". "
@@ -163,7 +232,7 @@ public class SupportTools {
     private static TurnState turn(ToolContext ctx, String toolName) {
         Object t = ctx == null ? null : ctx.getContext().get(TURN_KEY);
         if (!(t instanceof TurnState state)) {
-            throw new IllegalStateException("Tool called without a verified turn context");
+            throw new IllegalStateException("Tool called without a turn context");
         }
         state.toolUsed(toolName);
         return state;
@@ -175,6 +244,6 @@ public class SupportTools {
     }
 
     private static String notVerified() {
-        return "The customer is not verified, so account details cannot be shared. Ask them to verify first.";
+        return "The customer is NOT verified. Do not share any account details. Ask for their account number and postcode, then call verifyCaller.";
     }
 }

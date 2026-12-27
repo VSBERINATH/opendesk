@@ -1,7 +1,11 @@
 package com.opendesk.agent;
 
 import com.opendesk.core.AccountStore;
+import com.opendesk.core.AuditLog;
 import com.opendesk.core.CardRedactor;
+import com.opendesk.core.CustomerVerifier;
+import java.nio.file.Path;
+import org.springframework.beans.factory.annotation.Value;
 import com.opendesk.core.MoodDetector;
 import com.opendesk.core.PaymentService;
 import com.opendesk.core.PolicyGuard;
@@ -30,6 +34,17 @@ public class OpenDeskConfig {
     @Bean
     PaymentService paymentService(AccountStore accounts) {
         return new PaymentService(accounts);
+    }
+
+    @Bean
+    CustomerVerifier customerVerifier(AccountStore accounts) {
+        return new CustomerVerifier(accounts);
+    }
+
+    /** Call and chat notes, appended as JSON lines (blank path = memory only). */
+    @Bean
+    AuditLog auditLog(@Value("${opendesk.audit-file:logs/audit.jsonl}") String file) {
+        return new AuditLog(file == null || file.isBlank() ? null : Path.of(file));
     }
 
     @Bean

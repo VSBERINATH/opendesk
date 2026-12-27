@@ -49,6 +49,7 @@ public class TurnAnalyzer {
         if (m.angry()) reasons.add("customer is upset (" + String.join(", ", m.reasons()) + ")");
         if (m.vulnerable()) reasons.add("customer may be vulnerable");
         if (intents.contains(IntentType.SPEAK_TO_HUMAN)) reasons.add("customer asked for a person");
+        if (intents.contains(IntentType.FRAUD)) reasons.add("possible fraud: security team must handle it");
         if (priorUserTurns >= 4 && intents.contains(IntentType.OTHER)) {
             reasons.add("conversation is going in circles");
         }

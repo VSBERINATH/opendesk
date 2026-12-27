@@ -9,6 +9,8 @@ spring:
       base-url: http://localhost:11434
       init:
         pull-model-strategy: when_missing   # downloads the model on first run if you haven't
+        timeout: 90m                        # slow connections: default 5m is too short for a 2 GB model
+        max-retries: 2
       chat:
         options:
           model: qwen2.5:3b                 # try qwen2.5:7b if your laptop has 16 GB RAM
@@ -21,12 +23,15 @@ spring:
 
 opendesk:
   brand: Riverside Water (demo)
-  intent-mode: hybrid        # rules | hybrid (rules + LLM)
+  intent-mode: hybrid          # rules | hybrid (rules + LLM)
+  demo-mode: true              # false switches off /api/payments/{id}/simulate
+  audit-file: logs/audit.jsonl # call and chat notes (card-free); blank = memory only
   voice:
-    demo-account-id: "1001"  # callers are treated as this verified account in the demo
-    human-number: ""         # e.g. +447700900000 to transfer upset callers to a person
+    human-number: ""           # e.g. +447700900000 to transfer upset callers to a person
     payment-connector: Stripe_Test
-    tts-voice: Polly.Amy     # British English voice in Twilio
+    tts-voice: Polly.Amy       # British English voice in Twilio
+    twilio-auth-token: ""      # set this (or env OPENDESK_VOICE_TWILIO_AUTH_TOKEN) to check Twilio signatures
+    public-base-url: ""        # e.g. https://abc123.ngrok-free.app (must match what Twilio calls)
 
 logging:
   level:
