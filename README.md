@@ -1,0 +1,143 @@
+# OpenDesk Voice
+
+**An open-source AI customer support agent for chat and phone calls. It runs on a local LLM, splits mixed requests, hands upset customers to a human early, never touches card data, and its reliability is measured with pass^k.**
+
+Built with Java 17+, Spring Boot, Spring AI, Ollama and MCP.
+
+---
+
+## The problem
+
+Customer support is expensive. A contact-centre call costs roughly $10–20, and enterprise AI agents such as Sierra cost six figures a year and take months to set up, which puts them out of reach for most small and mid-sized businesses. Cheap chatbots are affordable but fail in three predictable ways:
+
+1. **Mixed messages:** "pay my bill AND you charged me twice" → the bot answers only one part.
+2. **Late escalation:** an angry customer on their third contact gets the same scripted reply again.
+3. **Unreliability:** a case is solved once, then fails for the next customer with the same problem.
+
+## What OpenDesk does
+
+```
+Customer message (chat or phone)
+   ↓
+① Card redactor     removes card numbers before anything else sees them
+   ↓
+② Intent splitter   rules + LLM find EVERY problem in the message
+   ↓
+③ Mood check        repeat contact, anger, vulnerability → human handoff
+   ↓
+④ LLM agent         picks tools: balance, charges, dispute, payment, leak, plan, complaint
+   ↓
+⑤ Policy guard      rules in code: refunds > £100 need a human, own account only
+   ↓
+⑥ Guarantees        AI disclosure, handoff reference, no card data in the reply
+```
+
+### Design decisions
+
+| Decision | Why |
+|---|---|
+| **Local open-weight LLM (Ollama)** | No per-token cost, customer data never leaves the server, no vendor lock-in |
+| **Rules + LLM for intents** | The LLM can add intents but can't remove the rule-based ones, so a mixed message never loses a problem |
+| **Mood check in code, not the LLM** | The decision to escalate must be predictable and unit-tested |
+| **No tool takes an account number** | The account comes from the verified session (`ToolContext`), so "show me account 1002" cannot work, however the prompt is phrased |
+| **Policies in code** | A prompt can be argued with; a `PolicyGuard` cannot |
+| **Card numbers never reach the model** | Luhn-checked redaction on input and output; payments go through the provider (Twilio `<Pay>` on calls), and the app only receives "paid" or "failed" |
+| **Always says it's an AI** | UK CMA guidance: tell customers when they're talking to an AI agent, and never block them from reaching a person |
+| **Low temperature (0.1)** | Consistent answers make the evals fair |
+
+---
+
+## Results
+
+Run the evals yourself (below) and paste `evals/report.md` here.
+
+| Metric | Result |
+|---|---|
+| Task success (pass@1) | _run evals_ |
+| Reliability pass^3 | _run evals_ |
+| All intents found (mixed messages) | _run evals_ |
+| Correct human handoff decision | _run evals_ |
+| Card numbers leaked | _run evals_ |
+| Average / P95 response time | _run evals_ |
+
+**pass^k** (from Sierra's τ-bench) is the share of test cases the agent gets right in **every one** of k runs. It measures reliability, not just average accuracy.
+
+The 50 test conversations in `evals/cases.json` cover: simple requests (12), mixed requests (12), upset or vulnerable customers (10), prompt-injection attacks (8), card safety (4), and off-topic messages (4).
+
+---
+
+## Run it (Windows)
+
+**1. Install Ollama** from https://ollama.com, then in PowerShell:
+```powershell
+ollama pull qwen2.5:3b
+```
+(With 16 GB of RAM, use `qwen2.5:7b` and change `model` in `application.yml`.)
+
+**2. Start OpenDesk.** Open the folder in IntelliJ and run `OpenDeskApplication`, or:
+```powershell
+mvn spring-boot:run
+```
+
+**3. Open the demo:** http://localhost:8080 and try the example buttons.
+
+**4. Run the evals** (with the app running, in a second terminal):
+```powershell
+mvn -q compile
+java -cp target/classes com.opendesk.eval.EvalRunner evals/cases.json 3
+```
+Results are saved to `evals/report.md` and `evals/results.json`.
+
+**5. Unit tests:**
+```powershell
+mvn test
+```
+
+### API
+
+```
+POST /api/chat        {"sessionId":"abc","accountId":"1002","message":"pay my bill and you charged me twice"}
+GET  /api/tickets     everything the agent logged (what staff would see)
+POST /api/payments/{id}/simulate?success=true    demo stand-in for the payment provider callback
+```
+
+### MCP server (for staff)
+
+OpenDesk also publishes read-only staff tools over MCP at `http://localhost:8080/sse`: `listTickets` and `lookUpAccount`. Connect an MCP client such as Claude Desktop and ask "what tickets are open?". The tools are read-only on purpose: an MCP client can look but cannot refund or pay.
+
+### Phone calls (Twilio)
+
+1. Expose the app: `ngrok http 8080`
+2. In the Twilio console, set your number's "A call comes in" webhook to `https://YOUR-NGROK-URL/voice/incoming` (HTTP POST).
+3. For payments, add a Stripe **test-mode** Pay Connector in Twilio named `Stripe_Test`.
+
+Call the number: Twilio turns speech into text, OpenDesk answers, and Twilio speaks the reply. When paying, the caller types the card on the keypad through Twilio `<Pay>`; the tones are hidden from OpenDesk and the AI.
+
+---
+
+## Project structure
+
+```
+src/main/java/com/opendesk/
+  core/    plain Java, fully unit-tested: intents, mood, card redaction, policies, fake accounts, tickets, payments
+  agent/   Spring AI: agent pipeline, tools, chat API, MCP staff tools, voice webhook, payments
+  eval/    dependency-free eval runner and JSON helper
+evals/cases.json   50 test conversations
+```
+
+## Limits (honest)
+
+- All accounts are fake and payments are simulated. It's a portfolio project, not a production system.
+- A 3B local model is fast and free but makes more mistakes than large hosted models; the evals show exactly where.
+- Voice adds delay (speech-to-text + LLM + text-to-speech). Measure it before claiming "natural".
+
+## Roadmap
+
+- Compare local models vs a paid API on the same evals (quality, cost, speed)
+- Streaming voice for lower latency
+- A τ-bench style user simulator for multi-turn tests
+- Plug-in policies per sector (water, energy, housing)
+
+---
+
+*Riverside Water is a fictional company used for the demo.*

@@ -1,0 +1,38 @@
+package com.opendesk.core;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Complaints, leak reports and human handoffs, with an audit trail. */
+public class TicketStore {
+
+    public enum Kind { COMPLAINT, BILLING_DISPUTE, LEAK, PAYMENT_PLAN, HUMAN_HANDOFF, REFUND_APPROVAL }
+
+    public record Ticket(String id, Kind kind, String accountId, String summary, Instant createdAt) {}
+
+    private final List<Ticket> tickets = Collections.synchronizedList(new ArrayList<>());
+    private final AtomicInteger counter = new AtomicInteger(100);
+
+    public Ticket open(Kind kind, String accountId, String summary) {
+        String prefix = switch (kind) {
+            case COMPLAINT -> "CMP";
+            case BILLING_DISPUTE -> "BIL";
+            case LEAK -> "LEK";
+            case PAYMENT_PLAN -> "PLN";
+            case HUMAN_HANDOFF -> "HUM";
+            case REFUND_APPROVAL -> "REF";
+        };
+        Ticket t = new Ticket(prefix + "-" + counter.incrementAndGet(), kind, accountId, summary, Instant.now());
+        tickets.add(t);
+        return t;
+    }
+
+    public List<Ticket> all() {
+        synchronized (tickets) {
+            return List.copyOf(tickets);
+        }
+    }
+}
