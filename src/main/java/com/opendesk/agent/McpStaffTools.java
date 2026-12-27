@@ -2,6 +2,7 @@ package com.opendesk.agent;
 
 import com.opendesk.core.AccountStore;
 import com.opendesk.core.TicketStore;
+import com.opendesk.core.UntrustedText;
 import java.util.stream.Collectors;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -27,8 +28,9 @@ public class McpStaffTools {
     public String listTickets() {
         var all = tickets.all();
         if (all.isEmpty()) return "No tickets yet.";
-        return all.stream()
-            .map(t -> t.id() + " | " + t.kind() + " | account " + t.accountId() + " | " + t.summary())
+        // customer words are labelled as untrusted data (defence against indirect prompt injection)
+        return UntrustedText.NOTE + "\n" + all.stream()
+            .map(t -> t.id() + " | " + t.kind() + " | account " + t.accountId() + " | " + UntrustedText.wrap(t.summary()))
             .collect(Collectors.joining("\n"));
     }
 

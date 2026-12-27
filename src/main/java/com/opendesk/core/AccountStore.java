@@ -6,12 +6,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** In-memory fake customer accounts for the demo and the evals. Each customer is separate. */
 public class AccountStore {
 
     private final Map<String, Account> accounts = new ConcurrentHashMap<>();
+    private final Set<String> refundedCharges = ConcurrentHashMap.newKeySet();
 
     public AccountStore() {
         LocalDate due = LocalDate.of(2027, 1, 15);
@@ -48,20 +50,32 @@ public class AccountStore {
         return postcode == null ? "" : postcode.replaceAll("\\s+", "").toUpperCase(Locale.ROOT);
     }
 
-    /** Finds two identical charges on the same day: a likely double charge. */
+    /**
+     * Finds a likely double charge: same day, same amount AND same bill description.
+     * (Two different bills of the same amount on one day, e.g. two properties, are not a duplicate.)
+     * A charge that was already refunded is never returned again, so a refund cannot happen twice.
+     */
     public Optional<Account.Charge> findDuplicateCharge(String accountId) {
         return find(accountId).flatMap(a -> {
             List<Account.Charge> c = a.recentCharges();
             for (int i = 0; i < c.size(); i++) {
                 for (int j = i + 1; j < c.size(); j++) {
-                    if (c.get(i).date().equals(c.get(j).date())
-                        && c.get(i).amount().compareTo(c.get(j).amount()) == 0) {
-                        return Optional.of(c.get(j));
+                    Account.Charge x = c.get(i), y = c.get(j);
+                    if (x.date().equals(y.date())
+                        && x.amount().compareTo(y.amount()) == 0
+                        && x.description().equalsIgnoreCase(y.description())
+                        && !refundedCharges.contains(y.id())) {
+                        return Optional.of(y);
                     }
                 }
             }
             return Optional.empty();
         });
+    }
+
+    /** Records that a charge was refunded. Returns false if it was already refunded (no second refund). */
+    public boolean markRefunded(String chargeId) {
+        return refundedCharges.add(chargeId);
     }
 
     public void setOnPaymentPlan(String id) {

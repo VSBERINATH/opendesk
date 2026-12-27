@@ -65,7 +65,7 @@ public class SupportTools {
                 TicketStore.Ticket t = tickets.open(TicketStore.Kind.HUMAN_HANDOFF, null,
                     "Verification locked after " + CustomerVerifier.MAX_ATTEMPTS + " failed attempts");
                 turn.ticketOpened(t.id());
-                yield "Too many wrong attempts. Verification is locked for this conversation. Handoff "
+                yield "Too many wrong attempts. Verification is locked. Do not try again and do not give any account details. Handoff "
                     + t.id() + " created: a team member will help the customer.";
             }
         };
@@ -141,6 +141,9 @@ public class SupportTools {
         }
         if (!d.allowed()) {
             return "Dispute " + t.id() + " opened. " + d.reason();
+        }
+        if (!accounts.markRefunded(dup.get().id())) {
+            return "Dispute " + t.id() + " opened. Charge " + dup.get().id() + " was already refunded, so no second refund is made.";
         }
         return "Dispute " + t.id() + " opened. Duplicate charge " + dup.get().id() + " of £" + amount
             + " confirmed and refunded to the original payment method only. It will arrive in 3 to 5 working days.";

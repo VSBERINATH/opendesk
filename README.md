@@ -52,6 +52,15 @@ Customer message (chat or phone)
 | **Fraud → humans only** | "I didn't make this payment" opens a fraud ticket and blocks payments and refunds in that conversation |
 | **Call notes (audit log)** | Every turn is saved as a JSON line (card-free) in `logs/audit.jsonl`, viewable at `/api/audit` |
 | **Signed webhooks** | Twilio callbacks need a valid `X-Twilio-Signature`, so nobody can fake "payment succeeded" |
+| **Self-check for missed problems** | Small models answer one problem and forget the rest. After each reply, plain Java (`IntentCoverage`) checks every detected problem has a matching tool call, and asks the AI once more for anything missed |
+| **Cache-friendly prompt** | The system prompt never changes; per-turn facts go in short "turn notes". Ollama reuses its cached work for the unchanged part, so replies are faster |
+| **Model warm-up + keep-alive** | The model loads when the app starts and stays in memory for 30 min, instead of loading on the first customer's message |
+| **Lockout per account, not just per chat** | 5 wrong attempts on one account from *any* chats lock it for 30 min, so starting a new chat doesn't give more guesses |
+| **Refund only once** | A duplicate charge must match on date, amount *and* bill; once refunded it can never be refunded again |
+| **Staff endpoints need a key** | Tickets, call notes and the MCP server need `X-Staff-Key`; fails closed if no key is set |
+| **Rate limit** | 20 chat messages per minute per IP address (HTTP 429 after that) |
+| **Customer text labelled for staff AI** | Ticket text shown over MCP is wrapped as untrusted data, a defence against indirect prompt injection |
+| **Talk to it in Chrome** | 🎤 mic, spoken replies and hands-free call mode on the demo page (browser speech recognition and synthesis) |
 
 ---
 
@@ -143,7 +152,11 @@ evals/cases.json   50 test conversations
 - All accounts are fake and payments are simulated. It's a portfolio project, not a production system.
 - Data lives in memory: restart the app and accounts, tickets and payments reset. Production needs a database (e.g. PostgreSQL).
 - The chat API trusts `accountId` in the request as "already logged in". Production needs real login (e.g. JWT tokens).
-- No rate limiting yet: one client could flood the model.
+- Rate limiting is in memory and per IP; behind a proxy or with many servers it needs a shared store (e.g. Redis).
+- Verification is account number + postcode, which are both printed on a bill. Production should add a one-time code (OTP) by SMS or email.
+- The staff key is a single shared secret. Production needs real staff login (SSO) and per-person permissions.
+- On a laptop CPU a reply can take 30+ seconds; the self-check adds one more model call when a problem was missed.
+- Browser voice uses Chrome's speech service (audio goes to Google for recognition). Fine for a demo, not for real customer data.
 - Audit notes have no automatic retention/deletion policy yet (UK GDPR needs one).
 - A 3B local model is fast and free but makes more mistakes than large hosted models; the evals show exactly where.
 - Voice adds delay (speech-to-text + LLM + text-to-speech). Measure it before claiming "natural".

@@ -40,6 +40,14 @@
   .ticket b { color:var(--brand); }
   .examples button { display:block; width:100%; text-align:left; margin:6px 0; font-size:13px; }
   .hint { color:var(--muted); font-size:12px; }
+  #mic { background:#fff; color:var(--brand); min-width:46px; }
+  #mic.on { background:var(--bad); border-color:var(--bad); color:#fff; }
+  .voicebar { display:flex; gap:14px; align-items:center; padding:6px 16px; border-top:1px solid var(--line); font-size:13px; color:var(--muted); flex-wrap:wrap; }
+  .voicebar input { vertical-align:middle; }
+  .thinking { align-self:flex-start; color:var(--muted); font-style:italic; }
+  .chip.check { color:#6a3fb5; border-color:#d6c8ef; background:#f7f3fd; }
+  input[type=password] { padding:6px 8px; border:1px solid var(--line); border-radius:8px; width:100%; margin-bottom:8px; }
+  pre { white-space:pre-wrap; font-size:12px; background:#f7f9fa; padding:8px; border-radius:8px; max-height:260px; overflow:auto; }
   @media (max-width:860px){ main{ grid-template-columns:1fr; } aside{ height:auto; } }
 </style>
 </head>
@@ -64,8 +72,14 @@
     </div>
     <div id="log" aria-live="polite"></div>
     <div class="compose">
-      <textarea id="msg" placeholder="Type a message… e.g. I want to pay my bill and you charged me twice!!"></textarea>
+      <button id="mic" title="Talk (Chrome)">🎤</button>
+      <textarea id="msg" placeholder="Type or press 🎤 and talk… e.g. I want to pay my bill and you charged me twice!!"></textarea>
       <button id="send">Send</button>
+    </div>
+    <div class="voicebar">
+      <label><input type="checkbox" id="speak" checked> 🔊 Speak replies</label>
+      <label><input type="checkbox" id="callmode"> 📞 Call mode (hands-free: listens again after each reply)</label>
+      <span id="vstatus"></span>
     </div>
   </section>
 
@@ -81,9 +95,13 @@
       <button class="ghost" data-a="">My account number is 1001 and my postcode is TQ1 1AA, what do I owe?</button>
       <button class="ghost" data-a="1001">I didn't make this payment, it's fraud</button>
     </div>
-    <p class="hint">Staff notes for every conversation: <a href="/api/audit" target="_blank">/api/audit</a></p>
-    <h2 style="margin-top:18px">Tickets (what staff see)</h2>
-    <div id="tickets" class="hint">None yet.</div>
+    <h2 style="margin-top:18px">Staff view</h2>
+    <p class="hint">Tickets and call notes are staff-only. Demo key: <code>demo-staff-key</code></p>
+    <input type="password" id="staffkey" placeholder="Staff key" autocomplete="off">
+    <button class="ghost" id="notes">Show call notes for this chat</button>
+    <pre id="notesbox" hidden></pre>
+    <h2 style="margin-top:18px">Tickets</h2>
+    <div id="tickets" class="hint">Enter the staff key to see tickets.</div>
   </aside>
 </main>
 
@@ -114,6 +132,7 @@
       if (data.handoff) meta.appendChild(chip('handed to human', 'handoff'));
       if (data.cardRedacted) meta.appendChild(chip('card details removed', 'card'));
       (data.toolsUsed || []).forEach(t => meta.appendChild(chip('🔧 ' + t, 'tool')));
+      if (data.selfCheck && data.selfCheck.length) meta.appendChild(chip('self-check fixed: ' + data.selfCheck.join(', '), 'check'));
       meta.appendChild(chip((data.latencyMs / 1000).toFixed(1) + ' s'));
       d.appendChild(meta);
       if (data.paymentSessionId) {
@@ -133,10 +152,15 @@
     log.scrollTop = log.scrollHeight;
   }
 
+  const staffKey = document.getElementById('staffkey');
+  const staffHeaders = () => ({ 'X-Staff-Key': staffKey.value });
+
   async function refreshTickets() {
-    const r = await fetch('/api/tickets');
-    const list = await r.json();
     const box = document.getElementById('tickets');
+    if (!staffKey.value) { box.textContent = 'Enter the staff key to see tickets.'; return; }
+    const r = await fetch('/api/tickets', { headers: staffHeaders() });
+    if (r.status === 401) { box.textContent = 'Wrong staff key.'; return; }
+    const list = await r.json();
     if (!list.length) { box.textContent = 'None yet.'; return; }
     box.innerHTML = '';
     list.slice().reverse().forEach(t => {
@@ -155,27 +179,101 @@
     add('user', text);
     msg.value = '';
     send.disabled = true;
+    const wait = document.createElement('div');
+    wait.className = 'thinking';
+    wait.textContent = 'OpenDesk is thinking… (a local model on a laptop can take a while)';
+    log.appendChild(wait);
+    log.scrollTop = log.scrollHeight;
+    let spokenReply = null;
     try {
       const r = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(acct.value ? { sessionId, accountId: acct.value, message: text } : { sessionId, message: text })
       });
+      if (r.status === 429) throw new Error('too many messages, wait a minute');
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const data = await r.json();
       add('bot', data.reply, data);
+      spokenReply = data.reply;
       refreshTickets();
     } catch (e) {
       add('bot', 'Could not reach OpenDesk. Is the app running and is Ollama started? (' + e.message + ')');
     } finally {
+      wait.remove();
       send.disabled = false;
       msg.focus();
     }
+    if (spokenReply) speakThen(spokenReply, () => { if (callMode.checked) startListening(); });
   }
+
+  // ---- Voice: Chrome's speech recognition (your voice -> text) and speech synthesis (text -> voice) ----
+  const mic = document.getElementById('mic');
+  const speakBox = document.getElementById('speak');
+  const callMode = document.getElementById('callmode');
+  const vstatus = document.getElementById('vstatus');
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, listening = false;
+
+  function pickVoice() {
+    const voices = speechSynthesis.getVoices();
+    return voices.find(v => v.lang === 'en-GB' && /female|libby|sonia|hazel|google uk english female/i.test(v.name))
+        || voices.find(v => v.lang === 'en-GB') || null;
+  }
+
+  function speakThen(text, done) {
+    if (!speakBox.checked || !window.speechSynthesis) { done(); return; }
+    const u = new SpeechSynthesisUtterance(text.replace(/£/g, ' pounds ').replace(/[*#_`]/g, ''));
+    u.lang = 'en-GB';
+    const v = pickVoice(); if (v) u.voice = v;
+    u.onend = done; u.onerror = done;
+    vstatus.textContent = '🔊 speaking…';
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  }
+
+  function startListening() {
+    if (!Recognition) { vstatus.textContent = 'Voice needs Chrome or Edge.'; return; }
+    if (listening) return;
+    speechSynthesis.cancel(); // barge-in: talking stops the AI's voice
+    rec = new Recognition();
+    rec.lang = 'en-GB';
+    rec.interimResults = true;
+    rec.continuous = false;
+    let finalText = '';
+    rec.onstart = () => { listening = true; mic.classList.add('on'); vstatus.textContent = '🎤 listening… speak now'; };
+    rec.onresult = e => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) finalText += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
+      }
+      msg.value = finalText + interim;
+    };
+    rec.onerror = e => { vstatus.textContent = 'Mic error: ' + e.error + (e.error === 'not-allowed' ? ' (allow the microphone)' : ''); };
+    rec.onend = () => {
+      listening = false; mic.classList.remove('on');
+      vstatus.textContent = '';
+      if (finalText.trim()) doSend(finalText.trim());
+    };
+    rec.start();
+  }
+
+  mic.onclick = () => { if (listening && rec) rec.stop(); else startListening(); };
+  if (!Recognition) { mic.disabled = true; mic.title = 'Voice needs Chrome'; }
+  speechSynthesis && speechSynthesis.getVoices();
+
+  // ---- Staff: call notes for this conversation ----
+  document.getElementById('notes').onclick = async () => {
+    const box = document.getElementById('notesbox');
+    box.hidden = false;
+    const r = await fetch('/api/audit?sessionId=' + encodeURIComponent(sessionId), { headers: staffHeaders() });
+    box.textContent = r.status === 401 ? 'Wrong or missing staff key.' : JSON.stringify(await r.json(), null, 2);
+  };
+  staffKey.addEventListener('change', refreshTickets);
 
   send.onclick = () => doSend(msg.value);
   msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(msg.value); } });
-  document.getElementById('reset').onclick = () => { sessionId = crypto.randomUUID(); log.innerHTML = ''; };
+  document.getElementById('reset').onclick = () => { sessionId = crypto.randomUUID(); log.innerHTML = ''; speechSynthesis.cancel(); };
   acct.onchange = () => { sessionId = crypto.randomUUID(); log.innerHTML = ''; };
   document.querySelectorAll('.examples button').forEach(b => b.onclick = () => {
     if (acct.value !== b.dataset.a) { acct.value = b.dataset.a; sessionId = crypto.randomUUID(); log.innerHTML = ''; }
