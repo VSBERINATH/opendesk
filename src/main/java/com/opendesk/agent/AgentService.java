@@ -201,11 +201,25 @@ public class AgentService {
                 reply = askAgainFor(missed, history, userText, reply, turn);
                 missed = missing(a, convo, turn, prefetched);
             }
-            for (IntentType i : missed) {
+            // disputes before payments: a confirmed duplicate is credited first, so the payment
+            // that follows is for the corrected amount (otherwise the customer overpays)
+            List<IntentType> order = new ArrayList<>(missed);
+            order.sort(java.util.Comparator.comparingInt(i ->
+                i == IntentType.BILLING_DISPUTE || i == IntentType.REFUND ? 0 : i == IntentType.PAY_BILL ? 2 : 1));
+            for (IntentType i : order) {
                 String extra = doItInCode(i, a.safeMessage(), turn);
                 if (extra != null) {
                     reply = (reply == null ? "" : reply.strip()) + "\n\n" + extra;
                     fixed.add(i.name());
+                }
+            }
+            // a payment started before the dispute was cancelled (wrong amount): start it again for the new amount
+            if (a.intents().contains(IntentType.PAY_BILL) && turn.paymentWasCancelled() && turn.paymentSessionId() == null
+                && !turn.moneyActionsBlocked()) {
+                String extra = doItInCode(IntentType.PAY_BILL, a.safeMessage(), turn);
+                if (extra != null) {
+                    reply = (reply == null ? "" : reply.strip()) + "\n\nBecause the bill changed, please ignore any earlier amount. " + extra;
+                    fixed.add("PAY_BILL (new amount)");
                 }
             }
             if (!fixed.isEmpty()) log.info("Self-check: handled in code {}", fixed);
@@ -278,9 +292,13 @@ public class AgentService {
             case BILLING_DISPUTE, REFUND -> {
                 String r = tools.openBillingDispute(customerText, ctx);
                 String ref = lastTicket(turn);
-                if (r.contains("refunded to the original payment method")) {
-                    return "About the double charge: I found it in our records and refunded it to your original payment method. "
-                        + "It should arrive in 3 to 5 working days (reference " + ref + ").";
+                if (r.contains("confirmed and taken off the bill")) {
+                    return "About the double charge: I found it in our records and took it off your bill. "
+                        + r.substring(r.indexOf("The amount owed is now")).replace("The amount owed is now", "You now owe") + " (reference " + ref + ")";
+                }
+                if (r.contains("confirmed and credited")) {
+                    return "About the double charge: I found it in our records. Part was taken off your bill and the part you had already paid "
+                        + "goes back to your original payment method in 3 to 5 working days (reference " + ref + ").";
                 }
                 if (r.contains("already refunded")) return "About the double charge: that charge has already been refunded (reference " + ref + ").";
                 if (r.contains("Approval request")) {

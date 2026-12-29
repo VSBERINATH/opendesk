@@ -271,6 +271,42 @@ class CoreTests {
         assertEquals(2L, w.chars().filter(ch -> ch == '«' || ch == '»').count()); // cannot fake an early close
     }
 
+    // ---- Day 4: no overpaying after a duplicate charge ----
+
+    @Test
+    void duplicateChargeIsCreditedAgainstTheBill() {
+        AccountStore store = new AccountStore();
+        Account.Charge dup = store.findDuplicateCharge("1002").orElseThrow();
+        BigDecimal toCard = store.creditDuplicate("1002", dup.amount());
+        assertEquals(0, toCard.signum());
+        assertEquals(0, new BigDecimal("42.50").compareTo(store.find("1002").orElseThrow().balance()));
+    }
+
+    @Test
+    void onlyTheAlreadyPaidPartGoesBackToTheCard() {
+        AccountStore store = new AccountStore();
+        store.markPaid("1002", new BigDecimal("70.00"));               // owes £15 now
+        BigDecimal toCard = store.creditDuplicate("1002", new BigDecimal("42.50"));
+        assertEquals(0, new BigDecimal("27.50").compareTo(toCard));     // 42.50 - 15.00
+        assertEquals(0, store.find("1002").orElseThrow().balance().signum()); // never below zero
+    }
+
+    @Test
+    void paymentAfterDisputeIsForTheCorrectedAmount() {
+        AccountStore store = new AccountStore();
+        PaymentService pay = new PaymentService(store);
+        PaymentService.StartResult before = pay.start("1002", store.find("1002").orElseThrow().balance(), false);
+        assertEquals(0, new BigDecimal("85.00").compareTo(before.session().amount()));
+
+        store.creditDuplicate("1002", store.findDuplicateCharge("1002").orElseThrow().amount());
+        assertEquals(1, pay.cancelWaiting("1002"));                   // the old £85 payment can't be finished
+        assertEquals(PaymentService.Status.CANCELLED, pay.find(before.session().id()).orElseThrow().status());
+
+        PaymentService.StartResult after = pay.start("1002", store.find("1002").orElseThrow().balance(), false);
+        assertEquals(PaymentService.StartOutcome.STARTED, after.outcome());
+        assertEquals(0, new BigDecimal("42.50").compareTo(after.session().amount()));
+    }
+
     /** A clock we can move forward in tests. */
     static class MutableClock extends Clock {
         Instant now;

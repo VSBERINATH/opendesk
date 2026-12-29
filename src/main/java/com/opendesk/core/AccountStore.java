@@ -78,6 +78,27 @@ public class AccountStore {
         return refundedCharges.add(chargeId);
     }
 
+    /**
+     * One simple rule for a confirmed duplicate charge: it was a billing error, so it is
+     * taken off what the customer owes (a credit on the bill). Only the part of it the customer
+     * has ALREADY PAID (credit bigger than the balance) goes back to the original payment method.
+     * This way a customer who disputes and pays in the same call never pays for the duplicate.
+     *
+     * @return the amount to refund to the original payment method (zero if all of it was credited)
+     */
+    public BigDecimal creditDuplicate(String accountId, BigDecimal amount) {
+        BigDecimal[] toCard = { BigDecimal.ZERO };
+        accounts.computeIfPresent(accountId.trim(), (id, a) -> {
+            BigDecimal newBalance = a.balance().subtract(amount);
+            if (newBalance.signum() < 0) {
+                toCard[0] = newBalance.negate();
+                newBalance = BigDecimal.ZERO;
+            }
+            return a.withBalance(newBalance);
+        });
+        return toCard[0];
+    }
+
     public void setOnPaymentPlan(String id) {
         find(id).ifPresent(a -> accounts.put(id, a.withPaymentPlan()));
     }

@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class PaymentService {
 
-    public enum Status { WAITING_FOR_CUSTOMER, PAID, FAILED }
+    public enum Status { WAITING_FOR_CUSTOMER, PAID, FAILED, CANCELLED }
 
     public enum StartOutcome { STARTED, REUSED_PENDING, POSSIBLE_DUPLICATE }
 
@@ -98,6 +98,23 @@ public class PaymentService {
         sessions.put(s.id(), done);
         if (success) accounts.markPaid(s.accountId(), s.amount());
         return Optional.of(done);
+    }
+
+    /**
+     * Cancels payments still waiting for the customer, e.g. after the balance changed because a
+     * duplicate charge was credited. Otherwise an old £85 payment could still be finished after
+     * the bill dropped to £42.50. Returns how many were cancelled.
+     */
+    public synchronized int cancelWaiting(String accountId) {
+        int n = 0;
+        for (PaymentSession s : history(accountId)) {
+            if (s.status() == Status.WAITING_FOR_CUSTOMER) {
+                sessions.put(s.id(), new PaymentSession(s.id(), s.accountId(), s.amount(),
+                    Status.CANCELLED, s.createdAt(), clock.instant(), null));
+                n++;
+            }
+        }
+        return n;
     }
 
     public Optional<PaymentSession> find(String id) {

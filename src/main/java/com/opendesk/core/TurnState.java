@@ -18,6 +18,7 @@ public class TurnState {
     private final List<String> ticketIds = Collections.synchronizedList(new ArrayList<>());
     private volatile String paymentSessionId;
     private volatile BigDecimal paymentAmount;
+    private volatile boolean paymentWasCancelled;
 
     public TurnState(String sessionId, String verifiedAccountId) {
         this.sessionId = sessionId;
@@ -74,6 +75,17 @@ public class TurnState {
         synchronized (ticketIds) {
             return List.copyOf(ticketIds);
         }
+    }
+
+    /** The payment started earlier in this turn was cancelled (the amount owed changed). */
+    public void paymentCancelled() {
+        this.paymentSessionId = null;
+        this.paymentAmount = null;
+        this.paymentWasCancelled = true;
+    }
+
+    public boolean paymentWasCancelled() {
+        return paymentWasCancelled;
     }
 
     public String paymentSessionId() {

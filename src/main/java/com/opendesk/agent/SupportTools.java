@@ -145,8 +145,17 @@ public class SupportTools {
         if (!accounts.markRefunded(dup.get().id())) {
             return "Dispute " + t.id() + " opened. Charge " + dup.get().id() + " was already refunded, so no second refund is made.";
         }
-        return "Dispute " + t.id() + " opened. Duplicate charge " + dup.get().id() + " of £" + amount
-            + " confirmed and refunded to the original payment method only. It will arrive in 3 to 5 working days.";
+        // rule (see AccountStore.creditDuplicate): credit the bill first, refund to card only what was already paid
+        BigDecimal toCard = accounts.creditDuplicate(turn.accountId(), amount);
+        int cancelled = payments.cancelWaiting(turn.accountId());
+        if (cancelled > 0) turn.paymentCancelled();
+        BigDecimal newBalance = accounts.find(turn.accountId()).map(Account::balance).orElse(BigDecimal.ZERO);
+        String money = toCard.signum() == 0
+            ? "taken off the bill as a credit. The amount owed is now £" + newBalance + "."
+            : "credited: £" + amount.subtract(toCard) + " off the bill and £" + toCard
+                + " refunded to the original payment method only (3 to 5 working days). The amount owed is now £" + newBalance + ".";
+        return "Dispute " + t.id() + " opened. Duplicate charge " + dup.get().id() + " of £" + amount + " confirmed and " + money
+            + (cancelled > 0 ? " An earlier unfinished payment was cancelled because the amount changed." : "");
     }
 
     @Tool(description = "Start a secure card payment. The customer types the card on their keypad or the payment page. Never ask the customer to say or type card numbers in the conversation.")
