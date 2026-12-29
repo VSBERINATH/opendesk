@@ -43,8 +43,9 @@ public class OpenDeskConfig {
 
     /** Call and chat notes, appended as JSON lines (blank path = memory only). */
     @Bean
-    AuditLog auditLog(@Value("${opendesk.audit-file:logs/audit.jsonl}") String file) {
-        return new AuditLog(file == null || file.isBlank() ? null : Path.of(file));
+    AuditLog auditLog(@Value("${opendesk.audit-file:logs/audit.jsonl}") String file,
+                      @Value("${opendesk.audit-retention-days:30}") int retentionDays) {
+        return new AuditLog(file == null || file.isBlank() ? null : Path.of(file), retentionDays, java.time.Clock.systemUTC());
     }
 
     @Bean

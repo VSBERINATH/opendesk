@@ -307,6 +307,26 @@ class CoreTests {
         assertEquals(0, new BigDecimal("42.50").compareTo(after.session().amount()));
     }
 
+    @Test
+    void oldCallNotesAreDeletedAfterTheRetentionPeriod() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("audit");
+        java.nio.file.Path file = dir.resolve("audit.jsonl");
+        java.nio.file.Files.write(file, List.of(
+            "{\"time\":\"2026-10-01T10:00:00Z\",\"sessionId\":\"old\"}",
+            "{\"time\":\"2026-12-20T10:00:00Z\",\"sessionId\":\"new\"}"));
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-27T10:00:00Z"));
+        AuditLog log = new AuditLog(file, 30, clock);                  // clean-up runs at start
+        List<String> left = java.nio.file.Files.readAllLines(file);
+        assertEquals(1, left.size());
+        assertTrue(left.get(0).contains("\"new\""));
+
+        log.record(new AuditLog.Entry(clock.now, "s1", "chat", "1001", "hi", "hello", List.of(), "calm",
+            false, List.of(), List.of(), null));
+        clock.now = clock.now.plus(Duration.ofDays(31));
+        log.pruneOld();
+        assertEquals(0, log.forSession("s1").size());                 // gone from memory too
+    }
+
     /** A clock we can move forward in tests. */
     static class MutableClock extends Clock {
         Instant now;

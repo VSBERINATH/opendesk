@@ -37,6 +37,7 @@ opendesk:
   staff-api-key: ${OPENDESK_STAFF_KEY:demo-staff-key}  # needed for /api/tickets, /api/audit and MCP (header X-Staff-Key)
   demo-mode: true              # false switches off /api/payments/{id}/simulate
   audit-file: logs/audit.jsonl # call and chat notes (card-free); blank = memory only
+  audit-retention-days: 30     # notes older than this are deleted (UK GDPR: keep no longer than needed)
   voice:
     human-number: ""           # e.g. +447700900000 to transfer upset callers to a person
     payment-connector: Stripe_Test
