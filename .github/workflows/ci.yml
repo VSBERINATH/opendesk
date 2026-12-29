@@ -18,3 +18,11 @@ jobs:
           cache: maven                     # reuse downloaded libraries next time
       - name: Build and run unit tests
         run: mvn -B test                   # -B = no interactive output
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Docker image (checks the Dockerfile works)
+        run: docker build -t opendesk:ci .

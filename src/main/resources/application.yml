@@ -8,7 +8,7 @@ spring:
     model:
       embedding: none                       # we don't use embeddings: stops the extra 670 MB model download
     ollama:
-      base-url: http://localhost:11434
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}   # in Docker: http://ollama:11434
       init:
         pull-model-strategy: when_missing   # downloads the model on first run if you haven't
         timeout: 90m                        # slow connections: default 5m is too short for a 2 GB model

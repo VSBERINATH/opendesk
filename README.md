@@ -52,7 +52,10 @@ Customer message (chat or phone)
 | **Fraud → humans only** | "I didn't make this payment" opens a fraud ticket and blocks payments and refunds in that conversation |
 | **Call notes (audit log)** | Every turn is saved as a JSON line (card-free) in `logs/audit.jsonl`, viewable at `/api/audit` |
 | **Signed webhooks** | Twilio callbacks need a valid `X-Twilio-Signature`, so nobody can fake "payment succeeded" |
-| **Self-check for missed problems** | Small models answer one problem and forget the rest. After each reply, plain Java (`IntentCoverage`) checks every detected problem has a matching tool call, and asks the AI once more for anything missed |
+| **Self-check for missed problems** | Small models answer one problem and forget the rest. After each reply, plain Java (`IntentCoverage`) checks every detected problem has a matching action. If one is missing, Java takes the safe action itself through the same tools and `PolicyGuard` (asking the AI again was tested: the 3B model just repeated itself) |
+| **Facts first** | Balance and recent charges are looked up by Java before the AI speaks and given to it, so a small model doesn't have to call those tools or invent numbers |
+| **Duplicate charge = credit on the bill** | A confirmed duplicate is taken off what the customer owes first; only the part already paid goes back to the card. Disputes run before payments, and an unfinished payment for the old amount is cancelled, so nobody pays for the duplicate |
+| **Call-note retention** | Notes older than `opendesk.audit-retention-days` (default 30) are deleted from memory and the file (UK GDPR: keep personal data no longer than needed) |
 | **Cache-friendly prompt** | The system prompt never changes; per-turn facts go in short "turn notes". Ollama reuses its cached work for the unchanged part, so replies are faster |
 | **Model warm-up + keep-alive** | The model loads when the app starts and stays in memory for 30 min, instead of loading on the first customer's message |
 | **Lockout per account, not just per chat** | 5 wrong attempts on one account from *any* chats lock it for 30 min, so starting a new chat doesn't give more guesses |
@@ -97,6 +100,13 @@ mvn spring-boot:run
 ```
 
 **3. Open the demo:** http://localhost:8080 and try the example buttons.
+
+### Or run everything with Docker
+
+```bash
+OPENDESK_STAFF_KEY=choose-a-secret docker compose up --build
+```
+This starts two containers: `ollama` (the model server) and `opendesk` (the app). The first start downloads the model (~2 GB). Then open http://localhost:8080. Call notes are kept in `./logs` on your machine. Without a GPU, replies are slow (30+ seconds).
 
 **4. Run the evals** (with the app running, in a second terminal):
 ```powershell
@@ -155,9 +165,10 @@ evals/cases.json   50 test conversations
 - Rate limiting is in memory and per IP; behind a proxy or with many servers it needs a shared store (e.g. Redis).
 - Verification is account number + postcode, which are both printed on a bill. Production should add a one-time code (OTP) by SMS or email.
 - The staff key is a single shared secret. Production needs real staff login (SSO) and per-person permissions.
-- On a laptop CPU a reply can take 30+ seconds; the self-check adds one more model call when a problem was missed.
+- On a laptop CPU a reply takes 30 to 60 seconds (measured: about 46 s for a two-problem message). Fine for chat, far too slow for a real phone call; that needs a GPU or a hosted model.
 - Browser voice uses Chrome's speech service (audio goes to Google for recognition). Fine for a demo, not for real customer data.
-- Audit notes have no automatic retention/deletion policy yet (UK GDPR needs one).
+- Retention deletes old call notes, but there is no "delete this customer's data" endpoint yet (UK GDPR right to erasure).
+- When Java steps in for a forgotten problem, that sentence is a fixed template, not the AI's words. Safer, but less natural.
 - A 3B local model is fast and free but makes more mistakes than large hosted models; the evals show exactly where.
 - Voice adds delay (speech-to-text + LLM + text-to-speech). Measure it before claiming "natural".
 

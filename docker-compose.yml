@@ -1,0 +1,24 @@
+# One command runs everything:  docker compose up --build
+# The app downloads the AI model (~2 GB) on first start, so the first run takes a while.
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama-models:/root/.ollama          # keep downloaded models between restarts
+    ports:
+      - "11434:11434"
+
+  opendesk:
+    build: .
+    depends_on:
+      - ollama
+    ports:
+      - "8080:8080"
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434   # the app reaches the ollama container by its name
+      OPENDESK_STAFF_KEY: ${OPENDESK_STAFF_KEY:-change-me}   # set your own before sharing
+    volumes:
+      - ./logs:/app/logs                     # call notes stay on your machine
+
+volumes:
+  ollama-models:

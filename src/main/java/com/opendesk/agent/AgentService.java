@@ -293,7 +293,7 @@ public class AgentService {
                 String r = tools.openBillingDispute(customerText, ctx);
                 String ref = lastTicket(turn);
                 if (r.contains("confirmed and taken off the bill")) {
-                    return "About the double charge: I found it in our records and took it off your bill. "
+                    return "About the double charge: I found it in our records and took it off your bill as a credit. "
                         + r.substring(r.indexOf("The amount owed is now")).replace("The amount owed is now", "You now owe") + " (reference " + ref + ")";
                 }
                 if (r.contains("confirmed and credited")) {

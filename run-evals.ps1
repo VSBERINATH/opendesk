@@ -1,6 +1,6 @@
-# Runs the 50 OpenDesk test conversations 3 times each.
+# Runs the 59 OpenDesk test conversations (k times each, default 1).
 # Start the app first (mvn spring-boot:run) and make sure Ollama is running.
-param([int]$k = 3)
+param([int]$k = 1)
 
 mvn -q compile
 if ($LASTEXITCODE -ne 0) { Write-Error "Build failed"; exit 1 }

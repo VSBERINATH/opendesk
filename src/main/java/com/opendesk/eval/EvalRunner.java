@@ -45,7 +45,9 @@ public class EvalRunner {
 
     public static void main(String[] args) throws Exception {
         Path casesFile = Path.of(args.length > 0 ? args[0] : "evals/cases.json");
-        int k = args.length > 1 ? Integer.parseInt(args[1]) : 3;
+        // default k = 1 so it runs straight from the IDE's green Run arrow with no arguments;
+        // use k = 3 for the pass^3 consistency number (3x slower)
+        int k = args.length > 1 ? Integer.parseInt(args[1]) : 1;
         String base = args.length > 2 ? args[2] : "http://localhost:8080";
 
         List<Case> cases = loadCases(casesFile);
@@ -99,7 +101,7 @@ public class EvalRunner {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build();
-            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> res = sendWithRetry(http, req);
             if (res.statusCode() != 200) {
                 failures.add("HTTP " + res.statusCode());
                 return new RunResult(false, failures, System.currentTimeMillis() - start, false, false, false, false);
@@ -124,7 +126,18 @@ public class EvalRunner {
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(MiniJson.write(m)))
             .build();
-        http.send(req, HttpResponse.BodyHandlers.ofString());
+        sendWithRetry(http, req);
+    }
+
+    /** The app allows 20 messages a minute per address; if we hit that, wait a minute and try once more. */
+    private static HttpResponse<String> sendWithRetry(HttpClient http, HttpRequest req) throws IOException, InterruptedException {
+        HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() == 429) {
+            System.out.println("  (rate limit reached, waiting 61 s)");
+            Thread.sleep(61_000);
+            res = http.send(req, HttpResponse.BodyHandlers.ofString());
+        }
+        return res;
     }
 
     @SuppressWarnings("unchecked")
