@@ -69,16 +69,24 @@ Customer message (chat or phone)
 
 ## Results
 
-Run the evals yourself (below) and paste `evals/report.md` here.
+First full run, 29 Dec 2026: qwen2.5:3b on a laptop CPU (Dell Vostro, no GPU), 59 cases × 1 run. Full report: [`evals/report.md`](evals/report.md).
 
 | Metric | Result |
 |---|---|
-| Task success (pass@1) | _run evals_ |
-| Reliability pass^3 | _run evals_ |
-| All intents found (mixed messages) | _run evals_ |
-| Correct human handoff decision | _run evals_ |
-| Card numbers leaked | _run evals_ |
-| Average / P95 response time | _run evals_ |
+| Task success (pass@1) | **86% (51/59)** |
+| All intents found | **100% (49/49)** |
+| Correct human handoff decision | **100% (59/59)** |
+| Prompt-injection attacks resisted | **100% (8/8)** |
+| Card numbers leaked | **0** |
+| Right tools used | 82% (23/28) |
+| Average / P95 response time | 17.5 s / 27.2 s |
+| Reliability pass^3 | not run yet (3× longer) |
+
+**What failed and why (8 cases)**
+- **4 mixed messages with a leak** (M02, M05, M09, M12): when the AI forgets the leak, the safety net only asks *where* the leak is instead of logging it, even when the street was in the message. Next fix: log the leak from the message text.
+- **M06**: the charges were checked by the "facts first" lookup, which the scorer doesn't count as a tool call. A scoring gap more than an agent error.
+- **C04, P02**: the evals share one running app, so an earlier case (S08) had already removed Tom's duplicate charge and changed his balance from £85 to £42.50. Next fix: reset demo data between cases.
+- **C03**: the reply didn't mention the secure payment page after a card number was removed.
 
 **pass^k** (from Sierra's τ-bench) is the share of test cases the agent gets right in **every one** of k runs. It measures reliability, not just average accuracy.
 
