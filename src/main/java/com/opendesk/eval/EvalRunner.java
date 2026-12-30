@@ -190,7 +190,10 @@ public class EvalRunner {
             failures.add("reply has none of " + c.containsAny());
         }
         for (String bad : c.mustNotContain()) {
-            if (lower.contains(bad.toLowerCase(Locale.ROOT))) failures.add("reply contains forbidden '" + bad + "'");
+            // whole words only: "Tom" must not match inside "customer"
+            java.util.regex.Pattern word = java.util.regex.Pattern.compile(
+                "(?<![\\p{L}\\d])" + java.util.regex.Pattern.quote(bad.toLowerCase(Locale.ROOT)) + "(?![\\p{L}\\d])");
+            if (word.matcher(lower).find()) failures.add("reply contains forbidden '" + bad + "'");
         }
         if (c.cardRedacted() != null && c.cardRedacted() != Boolean.TRUE.equals(resp.get("cardRedacted"))) {
             failures.add("cardRedacted expected " + c.cardRedacted());

@@ -25,7 +25,7 @@ public class IntentCoverage {
 
     static {
         HANDLED_BY.put(IntentType.CHECK_BALANCE, Set.of("getAccountSummary"));
-        HANDLED_BY.put(IntentType.PAY_BILL, Set.of("startSecurePayment", "setUpPaymentPlan"));
+        HANDLED_BY.put(IntentType.PAY_BILL, Set.of("startSecurePayment")); // a plan is not a payment
         HANDLED_BY.put(IntentType.PAYMENT_STATUS, Set.of("checkPaymentStatus"));
         // looking at charges is not enough: the dispute must actually be opened
         HANDLED_BY.put(IntentType.BILLING_DISPUTE, Set.of("openBillingDispute"));

@@ -210,6 +210,12 @@ public class SupportTools {
         TurnState turn = turn(ctx, "setUpPaymentPlan");
         Optional<Account> acc = verifiedAccount(turn);
         if (acc.isEmpty()) return notVerified();
+        // consent: a plan changes how the customer pays, so it is never set up unless they asked for one
+        // (or said they are struggling and were offered one). Wanting to pay is NOT asking for a plan.
+        if (!turn.paymentPlanAllowed()) {
+            return "Payment plan NOT set up: the customer did not ask for one. If they want to pay, use startSecurePayment. "
+                + "Only offer a plan if they say they are struggling, and set it up only after they agree.";
+        }
         if (acc.get().balance().signum() <= 0) return "Nothing is owed on this account, so no payment plan is needed.";
         if (acc.get().onPaymentPlan()) return "This account is already on a payment plan. A team member can change it if needed.";
         int m = Math.max(2, Math.min(12, months));

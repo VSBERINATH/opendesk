@@ -27,6 +27,7 @@ public class ConversationStore {
         int userTurns = 0;
         String handoffTicket = null;
         String fraudTicket = null;
+        boolean paymentPlanDiscussed = false;
         volatile String verifiedAccountId = null;
         volatile Instant lastActive = Instant.now();
 

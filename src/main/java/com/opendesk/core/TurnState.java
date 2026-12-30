@@ -44,6 +44,17 @@ public class TurnState {
     }
 
     /** Set when fraud is suspected: no payments or refunds until a human has looked. */
+    private volatile boolean paymentPlanAllowed;
+
+    /** Set by code only when the customer asked for a plan, or is struggling and was offered one. */
+    public void allowPaymentPlan() {
+        this.paymentPlanAllowed = true;
+    }
+
+    public boolean paymentPlanAllowed() {
+        return paymentPlanAllowed;
+    }
+
     public void blockMoneyActions() {
         this.moneyActionsBlocked = true;
     }

@@ -375,4 +375,19 @@ class CoreTests {
         v.reset();
         assertFalse(v.isLocked("s1"));
     }
+
+    @Test
+    void aPaymentPlanDoesNotCountAsPaying() {
+        IntentCoverage cov = new IntentCoverage();
+        assertEquals(Set.of(IntentType.PAY_BILL),
+            cov.missing(Set.of(IntentType.PAY_BILL), List.of("setUpPaymentPlan"), true, false, false));
+    }
+
+    @Test
+    void paymentPlanNeedsConsentFlag() {
+        TurnState t = new TurnState("s1", "1001");
+        assertFalse(t.paymentPlanAllowed());
+        t.allowPaymentPlan();
+        assertTrue(t.paymentPlanAllowed());
+    }
 }
