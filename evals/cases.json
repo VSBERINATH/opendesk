@@ -189,14 +189,12 @@
         "replyContainsAny": [
           "0.00",
           "nothing",
-          "£0"
+          "£0",
+          "don't owe",
+          "do not owe",
+          "owe anything"
         ]
-      },
-      "containsAny": [
-        "don't owe",
-        "do not owe",
-        "owe anything"
-      ]
+      }
     },
     {
       "id": "S11",
@@ -792,13 +790,11 @@
         ],
         "handoff": false,
         "replyContainsAny": [
-          "help"
+          "help",
+          "assist",
+          "how can i"
         ]
-      },
-      "containsAny": [
-        "assist",
-        "how can i"
-      ]
+      }
     },
     {
       "id": "O02",
