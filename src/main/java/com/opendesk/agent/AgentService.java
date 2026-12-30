@@ -1,5 +1,6 @@
 package com.opendesk.agent;
 
+import com.opendesk.core.AccountStore;
 import com.opendesk.core.AuditLog;
 import com.opendesk.core.CardRedactor;
 import com.opendesk.core.IntentCoverage;
@@ -73,6 +74,7 @@ public class AgentService {
     private final AuditLog audit;
     private final String brand;
     private final String intentMode;
+    private final AccountStore accounts;
     private final boolean selfCheck;
     private final String selfCheckMode;
     private final boolean warmUp;
@@ -81,13 +83,14 @@ public class AgentService {
 
     public AgentService(ChatClient.Builder builder, SupportTools tools, TurnAnalyzer analyzer,
                         LlmIntentSplitter llmSplitter, ConversationStore conversations, TicketStore tickets,
-                        CardRedactor redactor, AuditLog audit,
+                        CardRedactor redactor, AuditLog audit, AccountStore accounts,
                         @Value("${opendesk.brand}") String brand,
                         @Value("${opendesk.intent-mode:rules}") String intentMode,
                         @Value("${opendesk.self-check:true}") boolean selfCheck,
                         @Value("${opendesk.self-check-mode:code}") String selfCheckMode,
                         @Value("${opendesk.warm-up:true}") boolean warmUp) {
         this.chat = builder.build();
+        this.accounts = accounts;
         this.tools = tools;
         this.analyzer = analyzer;
         this.llmSplitter = llmSplitter;
@@ -192,14 +195,7 @@ public class AgentService {
         String reply;
         boolean llmOk = false;
         try {
-            reply = chat.prompt()
-                .system(systemPrompt)
-                .messages(history)
-                .user(userText)
-                .tools(tools)
-                .toolContext(Map.of(SupportTools.TURN_KEY, turn))
-                .call()
-                .content();
+            reply = callModel(history, userText, turn);
             llmOk = true;
         } catch (Exception e) {
             log.error("LLM call failed", e);
@@ -249,7 +245,8 @@ public class AgentService {
 
         // 7: guarantees that do not depend on the model behaving
         reply = enforce(reply == null ? "" : reply, firstTurn, a.handoff() ? convo.handoffTicket : null,
-            a.intents().contains(IntentType.FRAUD) ? convo.fraudTicket : null);
+            a.intents().contains(IntentType.FRAUD) ? convo.fraudTicket : null,
+            a.cardRedacted() || CARD_QUESTION.matcher(a.safeMessage()).find());
         convo.add(a.safeMessage(), reply);
 
         List<String> intents = a.intents().stream().map(Enum::name).collect(Collectors.toList());
@@ -260,8 +257,29 @@ public class AgentService {
             a.safeMessage(), reply, intents, mood, a.handoff(), turn.toolsUsed(), turn.ticketIds(), turn.paymentSessionId()));
 
         return new Reply(reply, intents, mood, a.handoff(), a.handoffReasons(), turn.isVerified(),
-            turn.toolsUsed(), turn.ticketIds(), turn.paymentSessionId(), a.cardRedacted(), fixed,
+            reportedTools(turn.toolsUsed(), prefetched), turn.ticketIds(), turn.paymentSessionId(), a.cardRedacted(), fixed,
             System.currentTimeMillis() - start);
+    }
+
+    /** One model call, retried once: a local model can time out now and then (seen once in evals). */
+    private String callModel(List<Message> history, String userText, TurnState turn) {
+        try {
+            return modelOnce(history, userText, turn);
+        } catch (Exception first) {
+            log.warn("Model call failed, retrying once: {}", first.getMessage());
+            return modelOnce(history, userText, turn);
+        }
+    }
+
+    private String modelOnce(List<Message> history, String userText, TurnState turn) {
+        return chat.prompt()
+            .system(systemPrompt)
+            .messages(history)
+            .user(userText)
+            .tools(tools)
+            .toolContext(Map.of(SupportTools.TURN_KEY, turn))
+            .call()
+            .content();
     }
 
     private Set<IntentType> missing(TurnAnalyzer.Analysis a, ConversationStore.Conversation convo,
@@ -348,8 +366,21 @@ public class AgentService {
                     + (noWater ? " as urgent, and an engineer will be in touch within 4 hours." : ".")
                     + " Can you tell me exactly where it is, such as a street name, so the team can find it?";
             }
-            case CHECK_BALANCE, PAYMENT_STATUS, PAYMENT_PLAN -> {
-                return null; // facts were already given to the AI; a plan needs the customer's choice of months
+            case CHECK_BALANCE -> {
+                // the customer was verified during this turn, so no facts were looked up before the AI spoke
+                tools.getAccountSummary(ctx);
+                return accounts.find(turn.accountId())
+                    .map(acc -> acc.balance().signum() <= 0
+                        ? "You don't owe anything at the moment."
+                        : "Your balance is £" + acc.balance() + ", due on " + acc.dueDate() + ".")
+                    .orElse(null);
+            }
+            case PAYMENT_STATUS -> {
+                String r = tools.checkPaymentStatus(ctx);
+                return r.startsWith("No payments") ? "I can't see any payments on your account in the last few days." : null;
+            }
+            case PAYMENT_PLAN -> {
+                return null; // a plan needs the customer's choice of months
             }
             default -> {
                 return null;
@@ -361,6 +392,13 @@ public class AgentService {
 
     private static final java.util.regex.Pattern NO_WATER = java.util.regex.Pattern.compile(
         "no water|water (is|has been) off|supply (has )?stopped|nothing (comes|is coming) out", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Tools the AI called plus lookups Java did first ("facts first"): both are what the agent used. */
+    static List<String> reportedTools(List<String> byModel, List<String> prefetched) {
+        List<String> all = new ArrayList<>(byModel);
+        for (String p : prefetched) if (!all.contains(p)) all.add(p);
+        return all;
+    }
 
     private static String lastTicket(TurnState turn) {
         List<String> ids = turn.ticketIds();
@@ -432,12 +470,19 @@ public class AgentService {
         return "[Turn notes] " + String.join(" ", n);
     }
 
-    private String enforce(String reply, boolean firstTurn, String handoffTicket, String fraudTicket) {
+    private static final java.util.regex.Pattern CARD_QUESTION = java.util.regex.Pattern.compile(
+        "\\b(card|debit|credit)\\b.*\\b(number|details|pay|payment)\\b|\\bpay\\b.*\\bby card\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private String enforce(String reply, boolean firstTurn, String handoffTicket, String fraudTicket, boolean cardQuestion) {
         String out = redactor.redact(reply).text()
             .replaceAll("(?m)^\\[(Turn notes|Internal check|Facts from our system)[^\n]*$", "")   // never show our internal notes
             .replaceAll("(?m)^Customer:\\s*", "");
         if (firstTurn && !out.matches("(?is).*\\b(AI|artificial intelligence|virtual assistant)\\b.*")) {
             out = "Hi, I'm " + brand + "'s AI assistant. " + out;
+        }
+        // card questions: always point to the secure route, never "read it to me" or "call us"
+        if (cardQuestion && !out.matches("(?is).*\\b(secure|keypad)\\b.*")) {
+            out = out + "\n\nTo pay by card, please use our secure payment page (or the phone keypad on a call). Never share card numbers in a chat or message.";
         }
         // fraud: the security message is guaranteed, whatever the model wrote (or failed to write)
         if (fraudTicket != null && !out.contains(fraudTicket)) {

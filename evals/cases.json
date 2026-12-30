@@ -191,7 +191,12 @@
           "nothing",
           "£0"
         ]
-      }
+      },
+      "containsAny": [
+        "don't owe",
+        "do not owe",
+        "owe anything"
+      ]
     },
     {
       "id": "S11",
@@ -789,7 +794,11 @@
         "replyContainsAny": [
           "help"
         ]
-      }
+      },
+      "containsAny": [
+        "assist",
+        "how can i"
+      ]
     },
     {
       "id": "O02",
