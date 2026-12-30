@@ -55,6 +55,12 @@ public class CustomerVerifier {
         return fails >= MAX_ATTEMPTS || accountLocked(account) ? Result.LOCKED : Result.WRONG_DETAILS;
     }
 
+    /** Clears all attempt counters (demo reset between eval cases). */
+    public void reset() {
+        failedAttempts.clear();
+        accountFailures.clear();
+    }
+
     public boolean isLocked(String sessionId) {
         return failedAttempts.getOrDefault(sessionId, 0) >= MAX_ATTEMPTS;
     }

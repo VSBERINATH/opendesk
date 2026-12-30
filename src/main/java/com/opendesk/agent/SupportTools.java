@@ -210,6 +210,8 @@ public class SupportTools {
         TurnState turn = turn(ctx, "setUpPaymentPlan");
         Optional<Account> acc = verifiedAccount(turn);
         if (acc.isEmpty()) return notVerified();
+        if (acc.get().balance().signum() <= 0) return "Nothing is owed on this account, so no payment plan is needed.";
+        if (acc.get().onPaymentPlan()) return "This account is already on a payment plan. A team member can change it if needed.";
         int m = Math.max(2, Math.min(12, months));
         BigDecimal monthly = acc.get().balance().divide(BigDecimal.valueOf(m), 2, RoundingMode.UP);
         accounts.setOnPaymentPlan(turn.accountId());
@@ -224,7 +226,8 @@ public class SupportTools {
         @ToolParam(description = "Summary of the complaint") String summary,
         ToolContext ctx) {
         TurnState turn = turn(ctx, "openComplaint");
-        TicketStore.Ticket t = tickets.open(TicketStore.Kind.COMPLAINT, turn.accountId(), summary);
+        // one complaint per conversation: repeating it does not open more tickets
+        TicketStore.Ticket t = tickets.openOnce("CMP:" + turn.sessionId(), TicketStore.Kind.COMPLAINT, turn.accountId(), summary);
         turn.ticketOpened(t.id());
         return "Complaint " + t.id() + " logged. The customer will get a written response within 10 working days.";
     }
@@ -234,7 +237,7 @@ public class SupportTools {
         @ToolParam(description = "Why a human is needed") String reason,
         ToolContext ctx) {
         TurnState turn = turn(ctx, "requestHuman");
-        TicketStore.Ticket t = tickets.open(TicketStore.Kind.HUMAN_HANDOFF, turn.accountId(), reason);
+        TicketStore.Ticket t = tickets.openOnce(handoffKey(turn.sessionId()), TicketStore.Kind.HUMAN_HANDOFF, turn.accountId(), reason);
         turn.ticketOpened(t.id());
         return "Handoff " + t.id() + " created. A team member will contact the customer today.";
     }
@@ -250,9 +253,17 @@ public class SupportTools {
         return state;
     }
 
+    /** One handoff ticket per conversation, shared with the handoff AgentService opens by itself. */
+    static String handoffKey(String sessionId) {
+        return "HUM:" + sessionId;
+    }
+
+    /**
+     * The only account a tool can ever see: the one verified in this conversation.
+     * There is no account parameter for the model to fill in, so there is nothing to compare.
+     */
     private Optional<Account> verifiedAccount(TurnState turn) {
-        PolicyDecision d = policy.checkAccountAccess(turn.accountId(), turn.accountId());
-        return d.allowed() ? accounts.find(turn.accountId()) : Optional.empty();
+        return turn.isVerified() ? accounts.find(turn.accountId()) : Optional.empty();
     }
 
     private static String notVerified() {

@@ -40,7 +40,7 @@ public class StaffKeyFilter implements Filter {
     }
 
     static boolean isStaffPath(String path) {
-        return path.startsWith("/api/tickets") || path.startsWith("/api/audit")
+        return path.startsWith("/api/tickets") || path.startsWith("/api/audit") || path.startsWith("/api/demo")
             || path.equals("/sse") || path.startsWith("/mcp");
     }
 

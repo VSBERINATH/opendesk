@@ -35,7 +35,7 @@ opendesk:
   warm-up: true                # load the model when the app starts
   rate-limit-per-minute: 20    # chat messages per IP address per minute
   staff-api-key: ${OPENDESK_STAFF_KEY:demo-staff-key}  # needed for /api/tickets, /api/audit and MCP (header X-Staff-Key)
-  demo-mode: true              # false switches off /api/payments/{id}/simulate
+  demo-mode: ${OPENDESK_DEMO_MODE:true}  # true = laptop demo (fake data). false = safe defaults: no simulator, no trusted accountId, real secrets required
   audit-file: logs/audit.jsonl # call and chat notes (card-free); blank = memory only
   audit-retention-days: 30     # notes older than this are deleted (UK GDPR: keep no longer than needed)
   voice:

@@ -63,6 +63,10 @@ Customer message (chat or phone)
 | **Staff endpoints need a key** | Tickets, call notes and the MCP server need `X-Staff-Key`; fails closed if no key is set |
 | **Rate limit** | 20 chat messages per minute per IP address (HTTP 429 after that) |
 | **Customer text labelled for staff AI** | Ticket text shown over MCP is wrapped as untrusted data, a defence against indirect prompt injection |
+| **Fail closed outside demo mode** | With `OPENDESK_DEMO_MODE=false` the payment simulator is off, the page's accountId is ignored (everyone verifies), voice webhooks need a Twilio signature, and the app refuses to start with the demo staff key. `/voice/paid` always needs a valid signature |
+| **A conversation belongs to one customer** | Session ids must be long and random, chat can't reuse a phone call's id, another account can't take a conversation over (HTTP 409), and one message is handled at a time per conversation |
+| **No duplicate tickets** | Asking for a person or complaining twice in one conversation reuses the same ticket |
+| **Fresh data per eval case** | `POST /api/demo/reset` (demo mode + staff key) restores the fake customers before each case |
 | **Talk to it in Chrome** | 🎤 mic, spoken replies and hands-free call mode on the demo page (browser speech recognition and synthesis) |
 
 ---

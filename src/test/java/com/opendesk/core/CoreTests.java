@@ -335,4 +335,44 @@ class CoreTests {
         @Override public Clock withZone(java.time.ZoneId z) { return this; }
         @Override public Instant instant() { return now; }
     }
+
+    // ---- Day 5: audit fixes ----
+
+    @Test
+    void askingForAPersonTwiceOpensOneTicket() {
+        TicketStore t = new TicketStore();
+        TicketStore.Ticket a = t.openOnce("HUM:chat-1", TicketStore.Kind.HUMAN_HANDOFF, "1001", "wants a person");
+        TicketStore.Ticket b = t.openOnce("HUM:chat-1", TicketStore.Kind.HUMAN_HANDOFF, "1001", "wants a person again");
+        assertEquals(a.id(), b.id());
+        assertEquals(1, t.all().size());
+        assertFalse(a.id().equals(t.openOnce("HUM:chat-2", TicketStore.Kind.HUMAN_HANDOFF, "1002", "other chat").id()));
+    }
+
+    @Test
+    void demoResetBringsBackFreshCustomers() {
+        AccountStore store = new AccountStore();
+        Account.Charge dup = store.findDuplicateCharge("1002").orElseThrow();
+        store.markRefunded(dup.id());
+        store.creditDuplicate("1002", dup.amount());
+        assertEquals(0, new BigDecimal("42.50").compareTo(store.find("1002").orElseThrow().balance()));
+        store.reset();
+        assertEquals(0, new BigDecimal("85.00").compareTo(store.find("1002").orElseThrow().balance()));
+        assertTrue(store.findDuplicateCharge("1002").isPresent());
+    }
+
+    @Test
+    void demoResetClearsPaymentsAndLocks() {
+        AccountStore store = new AccountStore();
+        PaymentService p = new PaymentService(store);
+        p.start("1001", new BigDecimal("10.00"), false);
+        assertFalse(p.history("1001").isEmpty());
+        p.reset();
+        assertTrue(p.history("1001").isEmpty());
+
+        CustomerVerifier v = new CustomerVerifier(store);
+        for (int i = 0; i < 3; i++) v.verify("s1", "1001", "WRONG");
+        assertTrue(v.isLocked("s1"));
+        v.reset();
+        assertFalse(v.isLocked("s1"));
+    }
 }

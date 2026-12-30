@@ -17,6 +17,7 @@ services:
     environment:
       OLLAMA_BASE_URL: http://ollama:11434   # the app reaches the ollama container by its name
       OPENDESK_STAFF_KEY: ${OPENDESK_STAFF_KEY:-change-me}   # set your own before sharing
+      OPENDESK_DEMO_MODE: ${OPENDESK_DEMO_MODE:-true}       # false = safe mode: needs a real staff key
     volumes:
       - ./logs:/app/logs                     # call notes stay on your machine
 

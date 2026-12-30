@@ -22,7 +22,7 @@ public class PaymentController {
     private final PaymentService payments;
     private final boolean demoMode;
 
-    public PaymentController(PaymentService payments, @Value("${opendesk.demo-mode:true}") boolean demoMode) {
+    public PaymentController(PaymentService payments, @Value("${opendesk.demo-mode:false}") boolean demoMode) {
         this.payments = payments;
         this.demoMode = demoMode;
     }

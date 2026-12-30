@@ -192,6 +192,7 @@
         body: JSON.stringify(acct.value ? { sessionId, accountId: acct.value, message: text } : { sessionId, message: text })
       });
       if (r.status === 429) throw new Error('too many messages, wait a minute');
+      if (r.status === 409) throw new Error('this conversation belongs to another customer, press New conversation');
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const data = await r.json();
       add('bot', data.reply, data);

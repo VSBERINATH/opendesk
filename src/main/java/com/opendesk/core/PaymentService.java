@@ -117,6 +117,11 @@ public class PaymentService {
         return n;
     }
 
+    /** Clears all payment sessions (demo reset between eval cases). */
+    public synchronized void reset() {
+        sessions.clear();
+    }
+
     public Optional<PaymentSession> find(String id) {
         return Optional.ofNullable(sessions.get(id));
     }

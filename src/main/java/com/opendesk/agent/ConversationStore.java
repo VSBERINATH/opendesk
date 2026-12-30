@@ -45,6 +45,11 @@ public class ConversationStore {
 
     private final Map<String, Conversation> conversations = new ConcurrentHashMap<>();
 
+    /** Forgets every conversation (demo reset between eval cases). */
+    public void clear() {
+        conversations.clear();
+    }
+
     public Conversation get(String sessionId) {
         Instant cutoff = Instant.now().minus(IDLE_EXPIRY);
         conversations.entrySet().removeIf(e -> e.getValue().lastActive.isBefore(cutoff));

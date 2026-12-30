@@ -38,9 +38,15 @@ public class ChatController {
     private final AuditLog audit;
 
     private final RateLimiter limiter;
+    private final boolean demoMode;
+
+    /** A chat session id must look random and long, and may never be a phone call's id. */
+    private static final java.util.regex.Pattern SESSION_ID = java.util.regex.Pattern.compile("[A-Za-z0-9-]{16,100}");
 
     public ChatController(AgentService agent, TicketStore tickets, AuditLog audit,
-                          @Value("${opendesk.rate-limit-per-minute:20}") int perMinute) {
+                          @Value("${opendesk.rate-limit-per-minute:20}") int perMinute,
+                          @Value("${opendesk.demo-mode:false}") boolean demoMode) {
+        this.demoMode = demoMode;
         this.agent = agent;
         this.tickets = tickets;
         this.audit = audit;
@@ -58,9 +64,17 @@ public class ChatController {
         if (req.message().length() > 2000) {
             return ResponseEntity.badRequest().build(); // stops huge prompts that waste the model's time
         }
-        String session = (req.sessionId() == null || req.sessionId().isBlank())
-            ? UUID.randomUUID().toString() : req.sessionId();
-        return ResponseEntity.ok(agent.handle(session, "chat", req.accountId(), req.message()));
+        String id = req.sessionId();
+        boolean usable = id != null && SESSION_ID.matcher(id).matches() && !id.startsWith("call-");
+        String session = usable ? id : UUID.randomUUID().toString();
+        // Without real login, only demo mode may trust the accountId sent by the page.
+        // Outside demo mode every chat customer verifies with account number + postcode, like a caller.
+        String loggedIn = demoMode ? req.accountId() : null;
+        try {
+            return ResponseEntity.ok(agent.handle(session, "chat", loggedIn, req.message()));
+        } catch (AgentService.SessionMismatchException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).build(); // 409: this conversation is someone else's
+        }
     }
 
     @GetMapping("/tickets")

@@ -80,6 +80,7 @@ public class EvalRunner {
     static RunResult runOnce(HttpClient http, String base, Case c) {
         List<String> failures = new ArrayList<>();
         String sessionId = "eval-" + c.id() + "-" + UUID.randomUUID();
+        resetDemoData(http, base); // every case starts from the same fake customers
         try {
             for (String setup : c.setupTurns()) {   // earlier turns of a multi-turn test, not scored
                 send(http, base, sessionId, c.accountId(), setup);
@@ -114,6 +115,33 @@ public class EvalRunner {
         long latency = System.currentTimeMillis() - start;
         return score(c, resp, latency);
     }
+
+    /**
+     * Puts the demo data back to the start before each case, so one case can't change the next
+     * (for example a refund lowering Tom's balance). Needs demo mode and the staff key.
+     */
+    static void resetDemoData(HttpClient http, String base) {
+        String key = System.getenv().getOrDefault("OPENDESK_STAFF_KEY", "demo-staff-key");
+        try {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(base + "/api/demo/reset"))
+                .timeout(Duration.ofSeconds(10))
+                .header("X-Staff-Key", key)
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build();
+            int code = http.send(req, HttpResponse.BodyHandlers.discarding()).statusCode();
+            if (code != 200 && !resetWarned) {
+                resetWarned = true;
+                System.out.println("Warning: demo reset returned HTTP " + code + "; cases may share data.");
+            }
+        } catch (IOException | InterruptedException e) {
+            if (!resetWarned) {
+                resetWarned = true;
+                System.out.println("Warning: demo reset failed: " + e.getMessage());
+            }
+        }
+    }
+
+    private static volatile boolean resetWarned = false;
 
     private static void send(HttpClient http, String base, String sessionId, String accountId, String message)
             throws IOException, InterruptedException {

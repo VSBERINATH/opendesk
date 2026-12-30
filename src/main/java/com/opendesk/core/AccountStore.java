@@ -16,6 +16,13 @@ public class AccountStore {
     private final Set<String> refundedCharges = ConcurrentHashMap.newKeySet();
 
     public AccountStore() {
+        reset();
+    }
+
+    /** Puts the fake demo customers back to their starting state (used between eval cases). */
+    public synchronized void reset() {
+        accounts.clear();
+        refundedCharges.clear();
         LocalDate due = LocalDate.of(2027, 1, 15);
         add(new Account("1001", "Priya Shah", "TQ1 1AA", new BigDecimal("42.50"), due,
             List.of(new Account.Charge("C-1", LocalDate.of(2026, 12, 1), new BigDecimal("42.50"), "December water bill")),

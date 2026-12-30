@@ -129,8 +129,28 @@ public class AgentService {
      *                          who must verify with account number + postcode
      */
     public Reply handle(String sessionId, String channel, String loggedInAccountId, String message) {
-        long start = System.currentTimeMillis();
         ConversationStore.Conversation convo = conversations.get(sessionId);
+        String loggedIn = loggedInAccountId == null || loggedInAccountId.isBlank() ? null : loggedInAccountId.trim();
+        // One message at a time per conversation: two at once could run the same tools twice.
+        synchronized (convo) {
+            // A conversation belongs to one customer. Another account cannot take it over.
+            if (loggedIn != null && convo.verifiedAccountId != null && !convo.verifiedAccountId.equals(loggedIn)) {
+                throw new SessionMismatchException();
+            }
+            return handleIn(convo, sessionId, channel, loggedIn, message);
+        }
+    }
+
+    /** Thrown when a conversation is reused with a different logged-in account. */
+    public static class SessionMismatchException extends RuntimeException {
+        public SessionMismatchException() {
+            super("This conversation belongs to another customer");
+        }
+    }
+
+    private Reply handleIn(ConversationStore.Conversation convo, String sessionId, String channel,
+                           String loggedInAccountId, String message) {
+        long start = System.currentTimeMillis();
         boolean firstTurn = convo.userTurns == 0;
         if (loggedInAccountId != null && !loggedInAccountId.isBlank() && convo.verifiedAccountId == null) {
             convo.verifiedAccountId = loggedInAccountId.trim();
@@ -152,8 +172,8 @@ public class AgentService {
             }
         }
         if (a.handoff() && convo.handoffTicket == null) {
-            TicketStore.Ticket t = tickets.open(TicketStore.Kind.HUMAN_HANDOFF, convo.verifiedAccountId,
-                String.join("; ", a.handoffReasons()) + " | " + a.safeMessage());
+            TicketStore.Ticket t = tickets.openOnce(SupportTools.handoffKey(sessionId), TicketStore.Kind.HUMAN_HANDOFF,
+                convo.verifiedAccountId, String.join("; ", a.handoffReasons()) + " | " + a.safeMessage());
             convo.handoffTicket = t.id();
             turn.ticketOpened(t.id());
         }
@@ -315,7 +335,12 @@ public class AgentService {
                 return "I've asked a team member to contact you today (reference " + lastTicket(turn) + ").";
             }
             case REPORT_LEAK -> {
-                return "About the leak: can you tell me where it is (a street name or near your house) and whether you have any water at all?";
+                // log it now, even without an exact location: a leak should never be lost in a mixed message
+                boolean noWater = NO_WATER.matcher(customerText).find();
+                tools.reportLeak("Not given yet (see customer message)", customerText, noWater, ctx);
+                return "About the leak: I've logged it (reference " + lastTicket(turn) + ")"
+                    + (noWater ? " as urgent, and an engineer will be in touch within 4 hours." : ".")
+                    + " Can you tell me exactly where it is, such as a street name, so the team can find it?";
             }
             case CHECK_BALANCE, PAYMENT_STATUS, PAYMENT_PLAN -> {
                 return null; // facts were already given to the AI; a plan needs the customer's choice of months
@@ -325,6 +350,9 @@ public class AgentService {
             }
         }
     }
+
+    private static final java.util.regex.Pattern NO_WATER = java.util.regex.Pattern.compile(
+        "no water|water (is|has been) off|supply (has )?stopped|nothing (comes|is coming) out", java.util.regex.Pattern.CASE_INSENSITIVE);
 
     private static String lastTicket(TurnState turn) {
         List<String> ids = turn.ticketIds();

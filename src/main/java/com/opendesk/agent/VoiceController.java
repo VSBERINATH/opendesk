@@ -1,6 +1,9 @@
 package com.opendesk.agent;
 
 import com.opendesk.core.PaymentService;
+import com.opendesk.core.RateLimiter;
+import java.time.Clock;
+import java.time.Duration;
 import com.opendesk.core.TwilioSignature;
 import java.util.HashMap;
 import java.util.Map;
@@ -45,6 +48,8 @@ public class VoiceController {
     private final String ttsVoice;
     private final String authToken;
     private final String publicBaseUrl;
+    private final boolean demoMode;
+    private final RateLimiter callerLimiter = new RateLimiter(30, Duration.ofMinutes(1), Clock.systemUTC());
 
     public VoiceController(AgentService agent, PaymentService payments,
                            @Value("${opendesk.brand}") String brand,
@@ -52,7 +57,9 @@ public class VoiceController {
                            @Value("${opendesk.voice.payment-connector:Stripe_Test}") String paymentConnector,
                            @Value("${opendesk.voice.tts-voice:Polly.Amy}") String ttsVoice,
                            @Value("${opendesk.voice.twilio-auth-token:}") String authToken,
-                           @Value("${opendesk.voice.public-base-url:}") String publicBaseUrl) {
+                           @Value("${opendesk.voice.public-base-url:}") String publicBaseUrl,
+                           @Value("${opendesk.demo-mode:false}") boolean demoMode) {
+        this.demoMode = demoMode;
         this.agent = agent;
         this.payments = payments;
         this.brand = brand;
@@ -62,7 +69,9 @@ public class VoiceController {
         this.authToken = authToken;
         this.publicBaseUrl = publicBaseUrl.endsWith("/") ? publicBaseUrl.substring(0, publicBaseUrl.length() - 1) : publicBaseUrl;
         if (authToken.isBlank()) {
-            log.warn("opendesk.voice.twilio-auth-token is empty: Twilio signatures are NOT checked (demo only)");
+            log.warn(demoMode
+                ? "opendesk.voice.twilio-auth-token is empty: voice webhooks are open (demo mode only). /voice/paid stays closed."
+                : "opendesk.voice.twilio-auth-token is empty: all voice webhooks are refused until it is set.");
         }
     }
 
@@ -80,6 +89,9 @@ public class VoiceController {
         if (!fromTwilio("/voice/turn", params, sig)) return forbidden();
         String speech = params.get("SpeechResult");
         String callSid = params.getOrDefault("CallSid", "unknown");
+        if (!callerLimiter.allow(params.getOrDefault("From", callSid))) {
+            return ok(say("Sorry, we're very busy. Please try again in a minute.") + "<Hangup/>");
+        }
         if (speech == null || speech.isBlank()) {
             return ok(gather("Sorry, I didn't catch that. Could you say it again?"));
         }
@@ -88,8 +100,9 @@ public class VoiceController {
         String spoken = r.reply().replace("£", " pounds ").replaceAll("[*#_`]", "");
 
         if (r.paymentSessionId() != null) {
-            var session = payments.find(r.paymentSessionId()).orElseThrow();
-            if (session.status() == PaymentService.Status.WAITING_FOR_CUSTOMER) {
+            var found = payments.find(r.paymentSessionId());
+            if (found.isPresent() && found.get().status() == PaymentService.Status.WAITING_FOR_CUSTOMER) {
+                var session = found.get();
                 return ok(say(spoken + " Please enter your card number on your keypad now.")
                     + "<Pay paymentConnector=\"" + esc(paymentConnector) + "\" chargeAmount=\"" + session.amount()
                     + "\" currency=\"gbp\" action=\"/voice/paid?session=" + esc(session.id()) + "\"/>");
@@ -108,7 +121,8 @@ public class VoiceController {
         // Twilio signs the action URL including ?session=..., and the POST body separately
         Map<String, String> body = new HashMap<>(params);
         body.remove("session");
-        if (!fromTwilio("/voice/paid?session=" + sessionId, body, sig)) return forbidden();
+        // Money changes here, so this endpoint is never open: it always needs a valid Twilio signature.
+        if (authToken.isBlank() || !fromTwilio("/voice/paid?session=" + sessionId, body, sig)) return forbidden();
 
         boolean ok = "success".equalsIgnoreCase(params.get("Result"));
         var result = payments.complete(sessionId, ok); // idempotent: a repeated callback never charges twice
@@ -124,7 +138,7 @@ public class VoiceController {
     // ---- helpers ----
 
     private boolean fromTwilio(String path, Map<String, String> params, String signature) {
-        if (authToken.isBlank()) return true; // demo mode, warned at start-up
+        if (authToken.isBlank()) return demoMode; // fail closed: open only in demo mode, warned at start-up
         boolean valid = TwilioSignature.isValid(authToken, publicBaseUrl + path, params, signature);
         if (!valid) log.warn("Rejected voice webhook with a bad Twilio signature: {}", path);
         return valid;
