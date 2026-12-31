@@ -1,6 +1,16 @@
 # One command runs everything:  docker compose up --build
 # The app downloads the AI model (~2 GB) on first start, so the first run takes a while.
 services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: opendesk
+      MYSQL_USER: opendesk
+      MYSQL_PASSWORD: ${OPENDESK_DB_PASSWORD:-change-me-db}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - mysql-data:/var/lib/mysql            # data survives restarts
+
   ollama:
     image: ollama/ollama:latest
     volumes:
@@ -12,14 +22,19 @@ services:
     build: .
     depends_on:
       - ollama
+      - mysql
     ports:
       - "8080:8080"
     environment:
       OLLAMA_BASE_URL: http://ollama:11434   # the app reaches the ollama container by its name
       OPENDESK_STAFF_KEY: ${OPENDESK_STAFF_KEY:-change-me}   # set your own before sharing
       OPENDESK_DEMO_MODE: ${OPENDESK_DEMO_MODE:-true}       # false = safe mode: needs a real staff key
+      OPENDESK_DB_URL: jdbc:mysql://mysql:3306/opendesk?serverTimezone=UTC
+      OPENDESK_DB_USER: opendesk
+      OPENDESK_DB_PASSWORD: ${OPENDESK_DB_PASSWORD:-change-me-db}
     volumes:
       - ./logs:/app/logs                     # call notes stay on your machine
 
 volumes:
   ollama-models:
+  mysql-data:

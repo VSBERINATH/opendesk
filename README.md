@@ -63,6 +63,7 @@ Customer message (chat or phone)
 | **Staff endpoints need a key** | Tickets, call notes and the MCP server need `X-Staff-Key`; fails closed if no key is set |
 | **Rate limit** | 20 chat messages per minute per IP address (HTTP 429 after that) |
 | **Customer text labelled for staff AI** | Ticket text shown over MCP is wrapped as untrusted data, a defence against indirect prompt injection |
+| **Data survives restarts (MySQL)** | Accounts, charges, refunds, tickets and payments are saved through a small `Persistence` port in the core; a JPA adapter (`agent/db`) writes them to MySQL. The core never imports JPA, so it stays plain Java and unit-tested. Without `OPENDESK_DB_PASSWORD` it falls back to a local H2 file |
 | **Fail closed outside demo mode** | With `OPENDESK_DEMO_MODE=false` the payment simulator is off, the page's accountId is ignored (everyone verifies), voice webhooks need a Twilio signature, and the app refuses to start with the demo staff key. `/voice/paid` always needs a valid signature |
 | **A conversation belongs to one customer** | Session ids must be long and random, chat can't reuse a phone call's id, another account can't take a conversation over (HTTP 409), and one message is handled at a time per conversation |
 | **No duplicate tickets** | Asking for a person or complaining twice in one conversation reuses the same ticket |
@@ -70,6 +71,18 @@ Customer message (chat or phone)
 | **Talk to it in Chrome** | 🎤 mic, spoken replies and hands-free call mode on the demo page (browser speech recognition and synthesis) |
 
 ---
+
+## Database
+
+- **MySQL (recommended):** create the database and user once (MySQL Workbench or the `mysql` command line):
+  ```sql
+  CREATE DATABASE opendesk;
+  CREATE USER 'opendesk'@'localhost' IDENTIFIED BY 'your-password';
+  GRANT ALL PRIVILEGES ON opendesk.* TO 'opendesk'@'localhost';
+  ```
+  Then set the environment variable `OPENDESK_DB_PASSWORD` (optionally `OPENDESK_DB_URL`, `OPENDESK_DB_USER`) and start the app. Tables are created automatically.
+- **No setup:** leave `OPENDESK_DB_PASSWORD` unset and the app uses an H2 file database in `./data`.
+- **Docker:** `docker compose up --build` starts MySQL, Ollama and the app together.
 
 ## Results
 

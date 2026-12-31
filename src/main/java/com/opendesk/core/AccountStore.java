@@ -15,14 +15,29 @@ public class AccountStore {
     private final Map<String, Account> accounts = new ConcurrentHashMap<>();
     private final Set<String> refundedCharges = ConcurrentHashMap.newKeySet();
 
+    private final Persistence persistence;
+
     public AccountStore() {
-        reset();
+        this(Persistence.NONE);
+    }
+
+    /** Loads saved accounts; on a fresh database, creates the fake demo customers. */
+    public AccountStore(Persistence persistence) {
+        this.persistence = persistence;
+        List<Account> saved = persistence.loadAccounts();
+        if (saved.isEmpty()) {
+            reset();
+        } else {
+            saved.forEach(a -> accounts.put(a.id(), a));
+            refundedCharges.addAll(persistence.loadRefundedCharges());
+        }
     }
 
     /** Puts the fake demo customers back to their starting state (used between eval cases). */
     public synchronized void reset() {
         accounts.clear();
         refundedCharges.clear();
+        persistence.deleteAllAccounts();
         LocalDate due = LocalDate.of(2027, 1, 15);
         add(new Account("1001", "Priya Shah", "TQ1 1AA", new BigDecimal("42.50"), due,
             List.of(new Account.Charge("C-1", LocalDate.of(2026, 12, 1), new BigDecimal("42.50"), "December water bill")),
@@ -39,7 +54,13 @@ public class AccountStore {
     }
 
     private void add(Account a) {
+        put(a);
+    }
+
+    /** Every change goes through here: memory first, then the database. */
+    private void put(Account a) {
         accounts.put(a.id(), a);
+        persistence.saveAccount(a);
     }
 
     public Optional<Account> find(String id) {
@@ -82,7 +103,9 @@ public class AccountStore {
 
     /** Records that a charge was refunded. Returns false if it was already refunded (no second refund). */
     public boolean markRefunded(String chargeId) {
-        return refundedCharges.add(chargeId);
+        boolean first = refundedCharges.add(chargeId);
+        if (first) persistence.saveRefundedCharge(chargeId);
+        return first;
     }
 
     /**
@@ -95,7 +118,7 @@ public class AccountStore {
      */
     public BigDecimal creditDuplicate(String accountId, BigDecimal amount) {
         BigDecimal[] toCard = { BigDecimal.ZERO };
-        accounts.computeIfPresent(accountId.trim(), (id, a) -> {
+        Account updated = accounts.computeIfPresent(accountId.trim(), (id, a) -> {
             BigDecimal newBalance = a.balance().subtract(amount);
             if (newBalance.signum() < 0) {
                 toCard[0] = newBalance.negate();
@@ -103,14 +126,15 @@ public class AccountStore {
             }
             return a.withBalance(newBalance);
         });
+        if (updated != null) persistence.saveAccount(updated);
         return toCard[0];
     }
 
     public void setOnPaymentPlan(String id) {
-        find(id).ifPresent(a -> accounts.put(id, a.withPaymentPlan()));
+        find(id).ifPresent(a -> put(a.withPaymentPlan()));
     }
 
     public void markPaid(String id, BigDecimal amount) {
-        find(id).ifPresent(a -> accounts.put(id, a.withBalance(a.balance().subtract(amount).max(BigDecimal.ZERO))));
+        find(id).ifPresent(a -> put(a.withBalance(a.balance().subtract(amount).max(BigDecimal.ZERO))));
     }
 }

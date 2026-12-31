@@ -52,9 +52,34 @@ public class PaymentService {
         this(accounts, Clock.systemUTC());
     }
 
+    private final Persistence persistence;
+
     public PaymentService(AccountStore accounts, Clock clock) {
+        this(accounts, clock, Persistence.NONE);
+    }
+
+    /** Loads saved payments and carries on transaction numbering after the highest one. */
+    public PaymentService(AccountStore accounts, Clock clock, Persistence persistence) {
         this.accounts = accounts;
         this.clock = clock;
+        this.persistence = persistence;
+        for (PaymentSession s : persistence.loadPayments()) {
+            sessions.put(s.id(), s);
+            if (s.transactionRef() != null) {
+                String ref = s.transactionRef();
+                try {
+                    txnCounter.accumulateAndGet(Integer.parseInt(ref.substring(ref.lastIndexOf('-') + 1)), Math::max);
+                } catch (RuntimeException ignored) {
+                    // a reference in an unexpected format does not stop the app
+                }
+            }
+        }
+    }
+
+    /** Every change goes through here: memory first, then the database. */
+    private void put(PaymentSession s) {
+        sessions.put(s.id(), s);
+        persistence.savePayment(s);
     }
 
     /**
@@ -79,7 +104,7 @@ public class PaymentService {
         }
         PaymentSession s = new PaymentSession("PAY-" + UUID.randomUUID().toString().substring(0, 8),
             accountId, amount, Status.WAITING_FOR_CUSTOMER, now, null, null);
-        sessions.put(s.id(), s);
+        put(s);
         return new StartResult(StartOutcome.STARTED, s);
     }
 
@@ -95,7 +120,7 @@ public class PaymentService {
         String ref = success ? newTransactionRef(now) : null;
         PaymentSession done = new PaymentSession(s.id(), s.accountId(), s.amount(),
             success ? Status.PAID : Status.FAILED, s.createdAt(), now, ref);
-        sessions.put(s.id(), done);
+        put(done);
         if (success) accounts.markPaid(s.accountId(), s.amount());
         return Optional.of(done);
     }
@@ -109,7 +134,7 @@ public class PaymentService {
         int n = 0;
         for (PaymentSession s : history(accountId)) {
             if (s.status() == Status.WAITING_FOR_CUSTOMER) {
-                sessions.put(s.id(), new PaymentSession(s.id(), s.accountId(), s.amount(),
+                put(new PaymentSession(s.id(), s.accountId(), s.amount(),
                     Status.CANCELLED, s.createdAt(), clock.instant(), null));
                 n++;
             }
@@ -120,6 +145,7 @@ public class PaymentService {
     /** Clears all payment sessions (demo reset between eval cases). */
     public synchronized void reset() {
         sessions.clear();
+        persistence.deleteAllPayments();
     }
 
     public Optional<PaymentSession> find(String id) {

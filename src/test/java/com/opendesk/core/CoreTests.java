@@ -390,4 +390,53 @@ class CoreTests {
         t.allowPaymentPlan();
         assertTrue(t.paymentPlanAllowed());
     }
+
+    // ---- Day 6: database ----
+
+    /** Stands in for MySQL: keeps "saved" rows in maps, like tables. */
+    static class FakeDatabase implements Persistence {
+        final java.util.Map<String, Account> accounts = new java.util.LinkedHashMap<>();
+        final java.util.Set<String> refunds = new java.util.HashSet<>();
+        final java.util.Map<String, TicketStore.Ticket> tickets = new java.util.LinkedHashMap<>();
+        final java.util.Map<String, PaymentService.PaymentSession> payments = new java.util.LinkedHashMap<>();
+        public List<Account> loadAccounts() { return List.copyOf(accounts.values()); }
+        public java.util.Set<String> loadRefundedCharges() { return java.util.Set.copyOf(refunds); }
+        public void saveAccount(Account a) { accounts.put(a.id(), a); }
+        public void saveRefundedCharge(String id) { refunds.add(id); }
+        public void deleteAllAccounts() { accounts.clear(); refunds.clear(); }
+        public List<TicketStore.Ticket> loadTickets() { return List.copyOf(tickets.values()); }
+        public void saveTicket(TicketStore.Ticket t) { tickets.put(t.id(), t); }
+        public void deleteAllTickets() { tickets.clear(); }
+        public List<PaymentService.PaymentSession> loadPayments() { return List.copyOf(payments.values()); }
+        public void savePayment(PaymentService.PaymentSession p) { payments.put(p.id(), p); }
+        public void deleteAllPayments() { payments.clear(); }
+    }
+
+    @Test
+    void dataSurvivesARestart() {
+        FakeDatabase db = new FakeDatabase();
+        AccountStore accounts = new AccountStore(db);
+        assertEquals(4, db.accounts.size());                       // fresh database gets the demo customers
+        Account.Charge dup = accounts.findDuplicateCharge("1002").orElseThrow();
+        accounts.markRefunded(dup.id());
+        accounts.creditDuplicate("1002", dup.amount());
+        TicketStore tickets = new TicketStore(db);
+        String ticketId = tickets.open(TicketStore.Kind.LEAK, "1001", "burst pipe").id();
+        PaymentService payments = new PaymentService(accounts, Clock.systemUTC(), db);
+        String payId = payments.start("1001", new BigDecimal("42.50"), false).session().id();
+        String txn = payments.complete(payId, true).orElseThrow().transactionRef();
+
+        // "restart": brand-new stores loading from the same database
+        AccountStore accounts2 = new AccountStore(db);
+        TicketStore tickets2 = new TicketStore(db);
+        PaymentService payments2 = new PaymentService(accounts2, Clock.systemUTC(), db);
+        assertEquals(0, new BigDecimal("42.50").compareTo(accounts2.find("1002").orElseThrow().balance()));
+        assertTrue(accounts2.findDuplicateCharge("1002").isEmpty());          // still can't refund twice
+        assertEquals(0, BigDecimal.ZERO.compareTo(accounts2.find("1001").orElseThrow().balance())); // payment counted
+        assertEquals(ticketId, tickets2.all().get(0).id());
+        assertFalse(ticketId.equals(tickets2.open(TicketStore.Kind.LEAK, "1001", "another").id())); // numbering continues
+        assertEquals(txn, payments2.find(payId).orElseThrow().transactionRef());
+        String payId2 = payments2.start("1003", new BigDecimal("10.00"), false).session().id();
+        assertFalse(txn.equals(payments2.complete(payId2, true).orElseThrow().transactionRef())); // no reused TXN number
+    }
 }

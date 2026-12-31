@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import org.springframework.beans.factory.annotation.Value;
 import com.opendesk.core.MoodDetector;
 import com.opendesk.core.PaymentService;
+import com.opendesk.core.Persistence;
 import com.opendesk.core.PolicyGuard;
 import com.opendesk.core.RuleIntentSplitter;
 import com.opendesk.core.TicketStore;
@@ -21,19 +22,22 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class OpenDeskConfig {
 
+    // The stores keep a fast in-memory copy and save every change through Persistence
+    // (JpaPersistence -> MySQL), so accounts, tickets and payments survive a restart.
+
     @Bean
-    AccountStore accountStore() {
-        return new AccountStore();
+    AccountStore accountStore(Persistence persistence) {
+        return new AccountStore(persistence);
     }
 
     @Bean
-    TicketStore ticketStore() {
-        return new TicketStore();
+    TicketStore ticketStore(Persistence persistence) {
+        return new TicketStore(persistence);
     }
 
     @Bean
-    PaymentService paymentService(AccountStore accounts) {
-        return new PaymentService(accounts);
+    PaymentService paymentService(AccountStore accounts, Persistence persistence) {
+        return new PaymentService(accounts, java.time.Clock.systemUTC(), persistence);
     }
 
     @Bean

@@ -18,6 +18,28 @@ public class TicketStore {
     private final List<Ticket> tickets = Collections.synchronizedList(new ArrayList<>());
     private final AtomicInteger counter = new AtomicInteger(100);
     private final Map<String, Ticket> byKey = new ConcurrentHashMap<>();
+    private final Persistence persistence;
+
+    public TicketStore() {
+        this(Persistence.NONE);
+    }
+
+    /** Loads saved tickets and carries on numbering after the highest one. */
+    public TicketStore(Persistence persistence) {
+        this.persistence = persistence;
+        for (Ticket t : persistence.loadTickets()) {
+            tickets.add(t);
+            counter.accumulateAndGet(number(t.id()), Math::max);
+        }
+    }
+
+    private static int number(String id) {
+        try {
+            return Integer.parseInt(id.substring(id.indexOf('-') + 1));
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
 
     /**
      * Opens a ticket only once per key (for example "HUM:" + conversation id), so a customer who
@@ -31,6 +53,7 @@ public class TicketStore {
     public void reset() {
         tickets.clear();
         byKey.clear();
+        persistence.deleteAllTickets();
     }
 
     public Ticket open(Kind kind, String accountId, String summary) {
@@ -45,6 +68,7 @@ public class TicketStore {
         };
         Ticket t = new Ticket(prefix + "-" + counter.incrementAndGet(), kind, accountId, summary, Instant.now());
         tickets.add(t);
+        persistence.saveTicket(t);
         return t;
     }
 
