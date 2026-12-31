@@ -183,7 +183,7 @@ evals/cases.json   50 test conversations
 ## Limits (honest)
 
 - All accounts are fake and payments are simulated. It's a portfolio project, not a production system.
-- Data lives in memory: restart the app and accounts, tickets and payments reset. Production needs a database (e.g. PostgreSQL).
+- Tables are created by Hibernate (`ddl-auto: update`); production should use versioned migrations (Flyway). Conversations (chat history) are still in memory and end after 30 minutes.
 - The chat API trusts `accountId` in the request as "already logged in". Production needs real login (e.g. JWT tokens).
 - Rate limiting is in memory and per IP; behind a proxy or with many servers it needs a shared store (e.g. Redis).
 - Verification is account number + postcode, which are both printed on a bill. Production should add a one-time code (OTP) by SMS or email.
