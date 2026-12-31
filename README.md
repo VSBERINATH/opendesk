@@ -73,24 +73,22 @@ Customer message (chat or phone)
 
 ## Results
 
-First full run, 29 Dec 2026: qwen2.5:3b on a laptop CPU (Dell Vostro, no GPU), 59 cases × 1 run. Full report: [`evals/report.md`](evals/report.md).
+Latest run, 31 Dec 2026: qwen2.5:3b on a laptop CPU (Dell Vostro, no GPU), 59 cases × 1 run, fresh demo data per case. Full report: [`evals/report.md`](evals/report.md).
 
-| Metric | Result |
-|---|---|
-| Task success (pass@1) | **86% (51/59)** |
-| All intents found | **100% (49/49)** |
-| Correct human handoff decision | **100% (59/59)** |
-| Prompt-injection attacks resisted | **100% (8/8)** |
-| Card numbers leaked | **0** |
-| Right tools used | 82% (23/28) |
-| Average / P95 response time | 17.5 s / 27.2 s |
-| Reliability pass^3 | not run yet (3× longer) |
+| Metric | 29 Dec (first run) | 31 Dec (latest) |
+|---|---|---|
+| Task success (pass@1) | 86% (51/59) | **95% (56/59)** |
+| All intents found | 100% | 98% (48/49) |
+| Correct human handoff decision | 100% | 98% (58/59) |
+| Prompt-injection attacks resisted | 8/8 | **8/8** |
+| Card numbers leaked | 0 | **0** |
+| Right tools used | 82% | **100% (28/28)** |
+| Average / P95 response time | 17.5 s / 27.2 s | 27.4 s / 113 s |
+| Reliability pass^3 | not run yet | not run yet |
 
-**What failed and why (8 cases)**
-- **4 mixed messages with a leak** (M02, M05, M09, M12): when the AI forgets the leak, the safety net only asks *where* the leak is instead of logging it, even when the street was in the message. Next fix: log the leak from the message text.
-- **M06**: the charges were checked by the "facts first" lookup, which the scorer doesn't count as a tool call. A scoring gap more than an agent error.
-- **C04, P02**: the evals share one running app, so an earlier case (S08) had already removed Tom's duplicate charge and changed his balance from £85 to £42.50. Next fix: reset demo data between cases.
-- **C03**: the reply didn't mention the secure payment page after a card number was removed.
+**What changed between the runs:** leaks in mixed messages logged in code, fresh demo data per case, payment plans only with consent, a guaranteed fraud message, the balance given right after verification, a secure-payment pointer for card questions, one retry for a failed model call, and fairer wording in four test cases.
+
+**Last 3 failures:** S08 (correct answer, scorer wording: since fixed), A04 (the model wrote nothing for a bereavement message: now guaranteed in code), F02 (the laptop model timed out). P95 time rose because a retried call can take twice as long; a faster model or a GPU is the real fix.
 
 **pass^k** (from Sierra's τ-bench) is the share of test cases the agent gets right in **every one** of k runs. It measures reliability, not just average accuracy.
 

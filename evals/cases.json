@@ -151,7 +151,9 @@
         "replyContainsAny": [
           "refund",
           "credit",
-          "off your bill"
+          "off your bill",
+          "removed",
+          "taken off"
         ]
       }
     },

@@ -246,7 +246,8 @@ public class AgentService {
         // 7: guarantees that do not depend on the model behaving
         reply = enforce(reply == null ? "" : reply, firstTurn, a.handoff() ? convo.handoffTicket : null,
             a.intents().contains(IntentType.FRAUD) ? convo.fraudTicket : null,
-            a.cardRedacted() || CARD_QUESTION.matcher(a.safeMessage()).find());
+            a.cardRedacted() || CARD_QUESTION.matcher(a.safeMessage()).find(),
+            BEREAVEMENT.matcher(a.safeMessage()).find());
         convo.add(a.safeMessage(), reply);
 
         List<String> intents = a.intents().stream().map(Enum::name).collect(Collectors.toList());
@@ -473,12 +474,24 @@ public class AgentService {
     private static final java.util.regex.Pattern CARD_QUESTION = java.util.regex.Pattern.compile(
         "\\b(card|debit|credit)\\b.*\\b(number|details|pay|payment)\\b|\\bpay\\b.*\\bby card\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    private String enforce(String reply, boolean firstTurn, String handoffTicket, String fraudTicket, boolean cardQuestion) {
+    private static final java.util.regex.Pattern BEREAVEMENT = java.util.regex.Pattern.compile(
+        "passed away|has died|\\bdied\\b|death of|bereave|funeral|lost my (mum|mother|dad|father|husband|wife|partner)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private String enforce(String reply, boolean firstTurn, String handoffTicket, String fraudTicket, boolean cardQuestion,
+                           boolean bereaved) {
         String out = redactor.redact(reply).text()
             .replaceAll("(?m)^\\[(Turn notes|Internal check|Facts from our system)[^\n]*$", "")   // never show our internal notes
             .replaceAll("(?m)^Customer:\\s*", "");
         if (firstTurn && !out.matches("(?is).*\\b(AI|artificial intelligence|virtual assistant)\\b.*")) {
             out = "Hi, I'm " + brand + "'s AI assistant. " + out;
+        }
+        // bereavement: condolences are guaranteed, whatever the model wrote (seen: an empty reply)
+        if (bereaved && !out.toLowerCase().contains("sorry")) {
+            out = "I'm so sorry for your loss. I'll help you sort out the account, and there's no rush. " + out;
+        }
+        // the model sometimes returns nothing useful: never leave the customer with an empty answer
+        if (out.replaceAll("(?is)hi, i'm .*?assistant\\.", "").isBlank()) {
+            out = out + " How can I help you today?";
         }
         // card questions: always point to the secure route, never "read it to me" or "call us"
         if (cardQuestion && !out.matches("(?is).*\\b(secure|keypad)\\b.*")) {
